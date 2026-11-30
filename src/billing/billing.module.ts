@@ -1,4 +1,5 @@
 import { AdminModule } from '../admin/admin.module';
+import { AuthModule } from '../auth/auth.module';
 import { BillingPaymentsController } from './billing-payments.controller';
 import { BillingPaymentsService } from './billing-payments.service';
 import { Module } from '@nestjs/common';
@@ -12,7 +13,7 @@ import {
   UnconfiguredBillingCheckoutGateway,
 } from './billing-checkout.gateway';
 @Module({
-  imports: [TypeOrmModule.forFeature([BillingOrder]), PlanModule, AdminModule],
+  imports: [TypeOrmModule.forFeature([BillingOrder]), PlanModule, AdminModule, AuthModule],
   controllers: [BillingController, BillingPaymentsController],
   providers: [
     BillingService,
