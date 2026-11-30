@@ -147,3 +147,10 @@ it.each([
     expect(assign).not.toHaveBeenCalled();
   });
 });
+
+it('acredita cupo adicional de nómina una sola vez sin enviar paquetes documentales', async () => {
+  const f = setup();
+  await f.apply('payroll-operation-01', ['payroll_2']); await f.apply('payroll-operation-01', ['payroll_2']);
+  expect(f.current().commercialTopUps?.filter(item => item.kind === 'PAYROLL_EMPLOYEES').reduce((sum, item) => sum + item.units, 0)).toBe(2);
+  expect(f.assign).not.toHaveBeenCalled();
+});

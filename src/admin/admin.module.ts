@@ -25,6 +25,7 @@ import { RutParserService } from './rut-parser.service';
     forwardRef(() => JarvisModule),
     forwardRef(() => PlanModule),
   ],
+  exports: [AdminService, AdminGuard],
   controllers: [AdminController, AdminBillingEnvironmentController, AdminPayrollNumberingController, AdminAdvisorsController, AdvisorController, AdminAdvisorSalesController],
   providers: [AdvisorPortalService, AdminService, AdminGuard, AdvisorGuard, AdvisorSalesService, RutParserService, AdminBillingEnvironmentService, AdminPayrollNumberingService],
 })

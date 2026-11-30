@@ -41,6 +41,19 @@ export class BillingController {
   ) {
     return this.billing.cancel(this.company(user), id);
   }
+  @Get('orders/:id/payment-instructions') instructions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.billing.paymentInstructions(this.company(user), id);
+  }
+  @Post('orders/:id/report-payment') reportPayment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: { reference: string; paidOn: string; notes?: string },
+  ) {
+    return this.billing.reportPayment(this.company(user), id, input);
+  }
   @Post('orders/:id/checkout') checkout(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,

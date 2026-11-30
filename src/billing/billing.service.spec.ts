@@ -283,3 +283,60 @@ it('allows billing routes while a subscription is inactive and still blocks docu
     true,
   );
 });
+
+it('exposes only the bank receiving details and treats client reports as unverified', async () => {
+  const f = setup();
+  const order = await f.service.create(companyId, 'user', f.input());
+  const instructions = await f.service.paymentInstructions(companyId, order.id);
+  expect(instructions.bankTransfer.key).toBe('0093651379');
+  expect(instructions.bankTransfer.bank).toBe('Bancolombia');
+  await expect(
+    f.service.paymentInstructions('other-company', order.id),
+  ).rejects.toThrow('no encontrada');
+  const paidOn = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const result = await f.service.reportPayment(companyId, order.id, {
+    reference: 'BANK-CLIENT-1',
+    paidOn,
+    notes: 'Desde mi banco',
+  });
+  expect(result.status).toBe('PAYMENT_REPORTED');
+  expect(result.paidAt).toBeNull();
+  expect(f.rows[0].verifiedBy).toBeFalsy();
+  expect(f.company.commercialActivity).toEqual([]);
+  await expect(f.service.cancel(companyId, order.id)).rejects.toThrow(
+    'cancelarse',
+  );
+  await expect(
+    f.service.reportPayment('other-company', order.id, {
+      reference: 'OTHER',
+      paidOn,
+    }),
+  ).rejects.toThrow();
+  expect(
+    (
+      await f.service.reportPayment(companyId, order.id, {
+        reference: 'BANK-CLIENT-1',
+        paidOn,
+      })
+    ).id,
+  ).toBe(order.id);
+  expect(
+    (
+      await f.service.create(companyId, 'user', {
+        ...f.input(),
+        clientRequestId: '30000000-0000-4000-8000-000000000009',
+      })
+    ).id,
+  ).toBe(order.id);
+  await expect(
+    f.service.reportPayment(companyId, order.id, {
+      reference: 'BANK-CLIENT-1',
+      paidOn: '2099-01-01',
+    }),
+  ).rejects.toThrow('fecha');
+});

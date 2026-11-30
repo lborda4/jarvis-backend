@@ -47,7 +47,7 @@ function setup() {
     if (sql.includes('jarvis_terceros')) return [];
     throw new Error('Unexpected query: ' + sql);
   });
-  const network = jest.fn(async () => {
+  const network = jest.fn(async (_request: any): Promise<any> => {
     throw new Error('Unexpected outbound network request');
   });
   const http = new HttpService(axios.create({ adapter: network }));
@@ -299,4 +299,27 @@ it('keeps real-company credentials on the existing transport', async () => {
   ).rejects.toThrow('Unexpected outbound');
   expect(f.network).toHaveBeenCalledTimes(1);
   expect(f.documents.size).toBe(0);
+});
+
+it('allows the issuer RUT lookup while subsequent demo invoices stay simulated', async () => {
+  const f = setup();
+  f.network.mockImplementation(async (request: any) => {
+    expect(request.headers.get('Authorization')).toBe('Bearer issuer-token');
+    expect(request.url).toMatch(/\/(rut-rues|reports\/master\/database)$/);
+    return {
+      data: request.url.endsWith('/rut-rues')
+        ? { identification_number: '900123456', business_name: 'Empresa consultada' }
+        : [],
+      status: 200, statusText: 'OK', headers: {}, config: request,
+    };
+  });
+  const rut = new NextPymeRutService(f.http, f.config as never, f.transport);
+  await expect(rut.lookupDocument('NIT' as never, '900123456', 'issuer-token'))
+    .resolves.toMatchObject({ found: true, name: 'Empresa consultada' });
+  expect(f.network).toHaveBeenCalledTimes(2);
+  expect(JSON.parse((f.network.mock.calls[1] as any)[0].data))
+    .toMatchObject({ identification_number: 900123456, rues: true });
+  f.network.mockClear();
+  await f.api.createInvoice(invoice as never, SHARED_DEMO_TOKEN);
+  expect(f.network).not.toHaveBeenCalled();
 });

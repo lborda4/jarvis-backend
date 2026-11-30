@@ -11,6 +11,7 @@ import {
 import { Company } from '../company/entities/company.entity';
 export type BillingOrderStatus =
   | 'AWAITING_PAYMENT'
+  | 'PAYMENT_REPORTED'
   | 'PAID_PENDING_APPROVAL'
   | 'ACTIVATING'
   | 'COMPLETED'
@@ -68,6 +69,21 @@ export class BillingOrder {
     unique: true,
   })
   providerPaymentId: string | null;
+  @Column({ name: 'payment_report', type: 'jsonb', nullable: true })
+  paymentReport: { reference: string; paidOn: string; notes: string } | null;
+  @Column({ name: 'reported_at', type: 'timestamptz', nullable: true })
+  reportedAt: Date | null;
+  @Column({ name: 'verified_by', type: 'uuid', nullable: true }) verifiedBy:
+    | string
+    | null;
+  @Column({
+    name: 'activation_applied_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  activationAppliedAt: Date | null;
+  @Column({ name: 'review_message', type: 'text', nullable: true })
+  reviewMessage: string | null;
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })

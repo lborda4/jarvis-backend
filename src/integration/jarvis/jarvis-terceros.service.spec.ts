@@ -1,3 +1,4 @@
+import { SHARED_DEMO_COMPANY_ID, SHARED_DEMO_TOKEN } from '../../advisor/shared-demo.constants';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { JarvisTercerosService } from './jarvis-terceros.service';
 import { JarvisDocumentType } from './enums/jarvis-document-type.enum';
@@ -14,6 +15,7 @@ function buildService(overrides: {
   resolveSiblingsForSupplier?: jest.Mock;
   findByCompanyAndProvider?: jest.Mock;
   findCompanyById?: jest.Mock;
+  findCompanyByNit?: jest.Mock;
 }) {
   const integrationsRepository = {
     findByCompanyAndProvider:
@@ -50,6 +52,7 @@ function buildService(overrides: {
     getTypeRegimes: jest.fn().mockResolvedValue([]),
   };
   const companiesRepository = {
+    findByNit: overrides.findCompanyByNit ?? jest.fn().mockResolvedValue(null),
     findById:
       overrides.findCompanyById ??
       jest.fn().mockResolvedValue({ nextPymeToken: null }),
@@ -367,6 +370,30 @@ describe('JarvisTercerosService.createBulk', () => {
 });
 
 describe('JarvisTercerosService.lookupNit', () => {
+  it('consulta terceros de la demo con el token del emisor Jarvis sin modificar la empresa demo', async () => {
+    const lookupDocument = jest.fn().mockResolvedValue({ found: true, name: 'Empresa real' });
+    const findCompanyByNit = jest.fn().mockResolvedValue({ nextPymeToken: ' issuer-token ' });
+    const { service, companiesRepository } = buildService({ lookupDocument, findCompanyByNit });
+    await service.lookupNit(SHARED_DEMO_COMPANY_ID, JarvisDocumentType.NIT, '900123456-7');
+    expect(findCompanyByNit).toHaveBeenCalledWith('902086460');
+    expect(lookupDocument).toHaveBeenCalledWith(JarvisDocumentType.NIT, '900123456', 'issuer-token');
+    expect(companiesRepository.findById).not.toHaveBeenCalled();
+  });
+
+  it.each([null, { nextPymeToken: ' ' }, { nextPymeToken: SHARED_DEMO_TOKEN }])(
+    'rechaza la consulta demo sin credencial real del emisor: %j', async issuer => {
+      const { service, nextPymeRutService } = buildService({ findCompanyByNit: jest.fn().mockResolvedValue(issuer) });
+      await expect(service.lookupNit(SHARED_DEMO_COMPANY_ID, JarvisDocumentType.NIT, '900123456')).rejects.toThrow('token de NextPyme de Jarvis');
+      expect(nextPymeRutService.lookupDocument).not.toHaveBeenCalled();
+    },
+  );
+
+  it('no usa la credencial del emisor para empresas reales', async () => {
+    const { service, companiesRepository } = buildService({ findCompanyById: jest.fn().mockResolvedValue({ nextPymeToken: 'company-token' }) });
+    await service.lookupNit('company-1', JarvisDocumentType.CC, '1016100663');
+    expect(companiesRepository.findByNit).not.toHaveBeenCalled();
+  });
+
   it('usa el token de la empresa aunque existan credenciales Jarvis con otro token', async () => {
     const lookupDocument = jest
       .fn()

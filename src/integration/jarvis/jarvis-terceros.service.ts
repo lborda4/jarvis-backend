@@ -3,7 +3,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { SHARED_DEMO_COMPANY_ID, SHARED_DEMO_TOKEN } from '../../advisor/shared-demo.constants';
 import { normalizeSupportDocumentType } from '../../invoices/helpers/support-document-type.helper';
 import { mapWithConcurrency } from '../../common/helpers/concurrency.helper';
 import { CompaniesRepository } from '../../company/repositories/companies.repository';
@@ -460,10 +462,22 @@ export class JarvisTercerosService {
     );
   }
 
-  /** Usa exclusivamente companies.next_pyme_token de la empresa activa. */
+  /** Credencial exclusiva para consultas de terceros; la demo usa el emisor Jarvis. */
   private async resolveCompanyNextPymeToken(
     companyId: string,
   ): Promise<string | undefined> {
+    // Only RUT/RUES lookups use the issuer credential. Keep the demo token
+    // unchanged for document transmission, catalogs and every other operation.
+    if (companyId === SHARED_DEMO_COMPANY_ID) {
+      const issuer = await this.companiesRepository.findByNit('902086460');
+      const token = issuer?.nextPymeToken?.trim();
+      if (!token || token === SHARED_DEMO_TOKEN) {
+        throw new ServiceUnavailableException(
+          'Configura el token de NextPyme de Jarvis para consultar terceros en la demo.',
+        );
+      }
+      return token;
+    }
     const company = await this.companiesRepository.findById(companyId);
     return company?.nextPymeToken?.trim() || undefined;
   }

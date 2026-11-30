@@ -15,7 +15,7 @@ export interface ApplyJarvisTopUpRequest { operationId: string; topUpCodes: stri
 
 /** Persist the attempt BEFORE HTTP. An uncertain result must never automatically send a second package. */
 export async function applyJarvisTopUp(db: DataSource, companyId: string, request: ApplyJarvisTopUpRequest,
-  assign: (documents: number) => Promise<unknown>, basePackageCycleId?: string): Promise<JarvisTopUpOperation> {
+  assign: (documents: number) => Promise<unknown>, basePackageCycleId?: string, expected?: { planId: string; cycleId: string | null }): Promise<JarvisTopUpOperation> {
   if (typeof request?.operationId !== 'string' || !/^[a-zA-Z0-9_-]{16,80}$/.test(request.operationId))
     throw new BadRequestException('Identificador de recarga inválido.');
   if (!Array.isArray(request.topUpCodes) || (!request.topUpCodes.length && !basePackageCycleId))
@@ -36,6 +36,8 @@ export async function applyJarvisTopUp(db: DataSource, companyId: string, reques
       // FAILED also requires a new operation: retries of the same request always return the saved result.
       return existing;
     }
+    if (expected && (integration.planId !== expected.planId || (integration.jarvisDocumentCycle?.id ?? null) !== expected.cycleId))
+      throw new ConflictException('El plan o el período cambiaron. Revisa el pago antes de aplicar la recarga.');
     if (basePackageCycleId && integration.jarvisDocumentCycle?.id !== basePackageCycleId)
       throw new ConflictException('El período del plan cambió antes de asignar su paquete inicial.');
     if (operations.some(item => (!integration.jarvisDocumentCycle || item.cycleId === integration.jarvisDocumentCycle.id) && (item.status === 'PROCESSING' || item.status === 'UNCERTAIN')))
@@ -81,6 +83,7 @@ export async function applyJarvisTopUp(db: DataSource, companyId: string, reques
     saved.status = status;
     if (tracksAdvisorSale) await manager.getRepository(AdvisorSale).update({ companyId, operationKey: `topup-${operation.id}` }, { activation: status });
     await repository.update(integration.id, { topUpOperations: operations,
+      ...(status === 'APPLIED' ? { commercialTopUps: [...(integration.commercialTopUps ?? []), ...operation.topUps.filter(item => item.kind === 'PAYROLL_EMPLOYEES')] } : {}),
       ...(status === 'APPLIED' && operation.initialDocuments && operation.cycleId === integration.jarvisDocumentCycle?.id ? { pendingInitialDocuments: 0 } : {}),
     });
     return saved;

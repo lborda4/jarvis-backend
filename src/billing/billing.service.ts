@@ -1,3 +1,4 @@
+import { BILLING_BANK_TRANSFER } from './bank-transfer.config';
 import {
   BadRequestException,
   ConflictException,
@@ -69,7 +70,7 @@ export function billingSnapshot(
       .sort((a, b) => a.provider.localeCompare(b.provider)),
   };
 }
-function sameSnapshot(a: unknown, b: BillingSnapshot): boolean {
+export function sameSnapshot(a: unknown, b: BillingSnapshot): boolean {
   if (!a || typeof a !== 'object') return false;
   const value = a as BillingSnapshot;
   return (
@@ -127,12 +128,10 @@ export class BillingService {
     manager = this.db.manager,
     lock = false,
   ) {
-    const company = await manager
-      .getRepository(Company)
-      .findOne({
-        where: { id: companyId },
-        ...(lock ? { lock: { mode: 'pessimistic_write' as const } } : {}),
-      });
+    const company = await manager.getRepository(Company).findOne({
+      where: { id: companyId },
+      ...(lock ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+    });
     if (!company) throw new NotFoundException('Empresa no encontrada.');
     const integrations = (
       await manager
@@ -198,6 +197,7 @@ export class BillingService {
               .filter((item) => isTopUpCompatible(jarvis.plan!, item))
               .map(({ commissionClass, ...item }) => item)
           : [],
+      bankTransfer: BILLING_BANK_TRANSFER,
       checkoutAvailable: this.checkoutGateway.available && !company.isDemo,
       previousPayments: (company.commercialActivity ?? [])
         .filter((item) => item.kind === 'PAYMENT')
@@ -210,7 +210,7 @@ export class BillingService {
         })),
     };
   }
-  private response(order: BillingOrder) {
+  response(order: BillingOrder) {
     return {
       id: order.id,
       kind: order.kind,
@@ -221,6 +221,9 @@ export class BillingService {
       expiresAt: order.expiresAt.toISOString(),
       createdAt: order.createdAt.toISOString(),
       paidAt: order.paidAt?.toISOString() ?? null,
+      reportedAt: order.reportedAt?.toISOString() ?? null,
+      paymentReport: order.paymentReport ?? null,
+      reviewMessage: order.reviewMessage ?? null,
     };
   }
   async orders(
@@ -371,6 +374,10 @@ export class BillingService {
           );
         return this.response(existing);
       }
+      const reported = await repository.findOne({
+        where: { companyId, fingerprint, status: 'PAYMENT_REPORTED' },
+      });
+      if (reported) return this.response(reported);
       const pending = await repository.findOne({
         where: {
           companyId,
@@ -411,6 +418,94 @@ export class BillingService {
       if (order.status !== 'AWAITING_PAYMENT' && order.status !== 'CANCELLED')
         throw new ConflictException('Esta compra ya no puede cancelarse.');
       order.status = 'CANCELLED';
+      return this.response(await repository.save(order));
+    });
+  }
+  async paymentInstructions(companyId: string, id: string) {
+    const order = await this.db
+      .getRepository(BillingOrder)
+      .findOne({ where: { id, companyId } });
+    if (!order) throw new NotFoundException('Compra no encontrada.');
+    if (order.status !== 'AWAITING_PAYMENT' || order.expiresAt <= new Date())
+      throw new ConflictException(
+        'Esta compra ya no está disponible para pagar. Actualiza y prepara una nueva compra.',
+      );
+    const current = await this.context(companyId);
+    if (
+      current.company.isDemo ||
+      !sameSnapshot(current.snapshot, order.snapshot)
+    )
+      throw new ConflictException(
+        'El plan cambió. Prepara una nueva compra antes de transferir.',
+      );
+    return { order: this.response(order), bankTransfer: BILLING_BANK_TRANSFER };
+  }
+  async reportPayment(
+    companyId: string,
+    id: string,
+    input: { reference: string; paidOn: string; notes?: string },
+  ) {
+    const reference =
+      typeof input?.reference === 'string' ? input.reference.trim() : '';
+    const paidOn = input?.paidOn,
+      notes = typeof input?.notes === 'string' ? input.notes.trim() : '';
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    if (
+      reference.length < 4 ||
+      reference.length > 120 ||
+      typeof paidOn !== 'string' ||
+      !/^20\d{2}-[01]\d-[0-3]\d$/.test(paidOn) ||
+      !Number.isFinite(Date.parse(paidOn)) ||
+      new Date(paidOn).toISOString().slice(0, 10) !== paidOn ||
+      paidOn > today ||
+      notes.length > 500
+    )
+      throw new BadRequestException(
+        'Indica la referencia y una fecha de pago válida. La nota admite hasta 500 caracteres.',
+      );
+    return this.db.transaction(async (manager) => {
+      const company = await manager
+        .getRepository(Company)
+        .findOne({
+          where: { id: companyId },
+          lock: { mode: 'pessimistic_write' },
+        });
+      if (!company || company.isDemo)
+        throw new ForbiddenException(
+          'No puedes reportar pagos en esta empresa.',
+        );
+      const repository = manager.getRepository(BillingOrder);
+      const order = await repository.findOne({
+        where: { id, companyId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!order) throw new NotFoundException('Compra no encontrada.');
+      if (order.status === 'PAYMENT_REPORTED') return this.response(order);
+      if (order.status !== 'AWAITING_PAYMENT' || order.paidAt)
+        throw new ConflictException(
+          'Esta compra ya no admite reportes de pago.',
+        );
+      if (
+        paidOn <
+        new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'America/Bogota',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(order.createdAt)
+      )
+        throw new BadRequestException(
+          'La fecha de pago no puede ser anterior a la compra.',
+        );
+      order.paymentReport = { reference, paidOn, notes };
+      order.reportedAt = new Date();
+      order.reviewMessage = null;
+      order.status = 'PAYMENT_REPORTED';
       return this.response(await repository.save(order));
     });
   }

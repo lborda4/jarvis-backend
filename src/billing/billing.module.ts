@@ -1,3 +1,6 @@
+import { AdminModule } from '../admin/admin.module';
+import { BillingPaymentsController } from './billing-payments.controller';
+import { BillingPaymentsService } from './billing-payments.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PlanModule } from '../plan/plan.module';
@@ -9,10 +12,11 @@ import {
   UnconfiguredBillingCheckoutGateway,
 } from './billing-checkout.gateway';
 @Module({
-  imports: [TypeOrmModule.forFeature([BillingOrder]), PlanModule],
-  controllers: [BillingController],
+  imports: [TypeOrmModule.forFeature([BillingOrder]), PlanModule, AdminModule],
+  controllers: [BillingController, BillingPaymentsController],
   providers: [
     BillingService,
+    BillingPaymentsService,
     {
       provide: BILLING_CHECKOUT_GATEWAY,
       useClass: UnconfiguredBillingCheckoutGateway,

@@ -1,3 +1,4 @@
+import { BillingOrder } from '../billing/billing-order.entity';
 import { clientLifecycleStatus } from './client-lifecycle';
 import { withBillingOperation } from '../integration/jarvis/helpers/jarvis-billing-operation';
 import { commercialActivity } from './commercial-activity';
@@ -250,9 +251,9 @@ export class AdminService {
     return this.assignNextPymePackageForNit(company.nit, request.documents);
   }
 
-  async applyCompanyJarvisTopUp(companyId: string, request: ApplyJarvisTopUpRequest) {
+  async applyCompanyJarvisTopUp(companyId: string, request: ApplyJarvisTopUpRequest, expected?: { planId: string; cycleId: string | null }) {
     const operation = await applyJarvisTopUp(this.dataSource, companyId, request,
-      documents => this.assignNextPymePackage(companyId, { documents }));
+      documents => this.assignNextPymePackage(companyId, { documents }), undefined, expected);
     return { ...await this.companyCommercialState(companyId), operation };
   }
 
@@ -383,21 +384,38 @@ export class AdminService {
     return { message: 'Renovación autorizada. La comisión se incluyó en el mes actual.' };
   }
 
-  async updateCompanyTracking(companyId: string, request: UpdateCompanyTrackingDto, paidBy?: string, renewalApproval?: AdvisorSale) {
+  async applyBillingRenewal(order: BillingOrder, paidBy: string) {
+    const current = await this.dataSource.getRepository(BillingOrder).findOneByOrFail({ id: order.id });
+    if (!current.activationAppliedAt) {
+      const company = await this.companiesRepository.findById(order.companyId);
+      if (!company || company.isDemo || company.advisorId !== order.advisorId) throw new ConflictException('La empresa o su asesor cambiaron. Revisa el pago antes de activarlo.');
+      await this.updateCompanyTracking(order.companyId, { commercial: company.commercial ?? null, billingMonths: company.billingMonths ?? 12,
+        paymentReceived: true, expectedDueDate: order.snapshot.dueDate, expectedJarvisCycleId: order.snapshot.integrations.find(item => item.provider === 'JARVIS')?.cycleId ?? null }, paidBy, undefined, current);
+    }
+    await this.assignJarvisPlanPackage(order.companyId);
+    const integration = await this.integrationsRepository.findByCompanyAndProviderWithPlan(order.companyId, IntegrationProvider.JARVIS);
+    const operation = integration?.topUpOperations?.find(item => item.id === 'plan-' + integration.jarvisDocumentCycle?.id);
+    if (operation && operation.status !== 'APPLIED') throw new ConflictException('El pago y la renovación están registrados, pero el paquete de documentos requiere revisión en NextPyme. No repitas la asignación.');
+  }
+
+  async updateCompanyTracking(companyId: string, request: UpdateCompanyTrackingDto, paidBy?: string, renewalApproval?: AdvisorSale, billingApproval?: BillingOrder) {
     let tracking = normalizeCompanyTracking(request?.commercial, request?.billingCycle, request?.billingMonths);
     if (request.paymentReceived !== undefined && typeof request.paymentReceived !== 'boolean') throw new BadRequestException('Indica si se recibió el pago.');
-    const selection = renewalApproval?.renewalRequest?.plans;
+    const selection = renewalApproval?.renewalRequest?.plans ?? billingApproval?.items.map(item => ({ provider: item.provider as IntegrationProvider, planId: item.planId,
+      previousPlanId: billingApproval.snapshot.integrations.find(current => current.provider === item.provider)?.planId ?? '' }));
     const selectedPlans: Plan[] = [];
     for (const item of selection ?? []) {
       const plan = await this.dataSource.getRepository(Plan).findOne({ where: { id: item.planId, active: true } });
       if (!plan || plan.provider !== item.provider) throw new ConflictException('El plan reportado ya no está disponible.');
+      if (billingApproval && !billingApproval.items.some(item => item.planId === plan.id && item.amountCents === Math.round(Number(plan.commercialTerms?.priceCop ?? plan.salePriceCop) * 100)))
+        throw new ConflictException('El catálogo cambió. Revisa el plan y el valor recibido antes de renovar.');
       selectedPlans.push(plan);
     }
     let jarvisRenewal: { integration: Integration; previousPlanId: string; term: JarvisCertificateTerm | null } | null = null;
     if (request.paymentReceived) {
       const before = await this.companiesRepository.findById(companyId);
       if (!before) throw new NotFoundException('Empresa no encontrada.');
-      if (before.advisorId && !renewalApproval) throw new BadRequestException('El comercial debe reportar la renovación. Autoriza la venta pendiente con «Ya pagó».');
+      if (before.advisorId && !renewalApproval && !billingApproval) throw new BadRequestException('El comercial debe reportar la renovación. Autoriza la venta pendiente con «Ya pagó».');
       if (request.expectedDueDate === undefined || request.expectedDueDate !== companyTrackingDueDate(before))
         throw new ConflictException('El vencimiento cambió. Actualiza el seguimiento antes de registrar otro pago.');
       const integration = await this.integrationsRepository.findByCompanyAndProviderWithPlan(companyId, IntegrationProvider.JARVIS);
@@ -417,10 +435,19 @@ export class AdminService {
       const company = await repository.findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
       if (!company) throw new NotFoundException('Empresa no encontrada.');
       if (request.paymentReceived) {
-        if (renewalApproval) {
+        if (billingApproval) {
+          const orders = manager.getRepository(BillingOrder);
+          const saved = await orders.findOne({ where: { id: billingApproval.id, companyId }, lock: { mode: 'pessimistic_write' } });
+          if (!saved?.paidAt || !saved.verifiedBy || !['PAID_PENDING_APPROVAL','ACTIVATING','FAILED'].includes(saved.status)) throw new ConflictException('Primero confirma el ingreso bancario de esta compra.');
+          if (saved.activationAppliedAt) return company;
+          if (company.advisorId !== saved.advisorId) throw new ConflictException('El asesor del cliente cambió. Revisa la compra.');
+        }
+        if (renewalApproval || billingApproval) {
+          if (renewalApproval) {
           const pending = await manager.getRepository(AdvisorSale).findOne({ where: { id: renewalApproval.id }, lock: { mode: 'pessimistic_write' } });
           if (!pending || pending.paidAt || pending.advisorId !== company.advisorId || !pending.renewalRequest)
             throw new ConflictException('La solicitud cambió. Actualiza las comisiones antes de autorizarla.');
+          }
           const currentPlans = await manager.getRepository(Integration).find({ where: { companyId, active: true }, relations: { plan: true } });
           const expected = selection ?? currentPlans.filter(item => item.plan && [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(item.provider)).map(item => ({ provider: item.provider, planId: item.plan!.id, previousPlanId: item.plan!.id }));
           if (expected.some(plan => !currentPlans.some(item => item.plan?.id === plan.previousPlanId && item.provider === plan.provider)) ||
@@ -443,7 +470,7 @@ export class AdminService {
         company.trackingPeriodStart = currentDueDate && currentDueDate > today ? currentDueDate : today;
         company.trackingLastPaidAt = now;
         company.commercialActivity = [...(company.commercialActivity ?? []), commercialActivity({ kind: 'PAYMENT',
-          amountCop: jarvisRenewal?.integration.plan?.commercialTerms?.priceCop ?? null,
+          amountCop: billingApproval ? Number(billingApproval.amountCents) / 100 : jarvisRenewal?.integration.plan?.commercialTerms?.priceCop ?? null,
           planName: jarvisRenewal?.integration.plan?.name, provider: jarvisRenewal ? 'JARVIS' : 'SIIGO' })];
         const integrations = manager.getRepository(Integration);
         if (jarvisRenewal) {
@@ -468,6 +495,19 @@ export class AdminService {
         await integrations.update({ companyId, active: true, provider: IntegrationProvider.SIIGO }, { subscriptionStatus: SubscriptionStatus.ACTIVE });
         if (company.advisorId) {
           if (!paidBy) throw new BadRequestException('No se pudo identificar quién registra el pago.');
+          if (billingApproval) {
+            const sales = manager.getRepository(AdvisorSale);
+            const pending = (await sales.find({ where: { companyId, advisorId: company.advisorId, commissionStage: 'RENEWAL', paidAt: IsNull() } }))
+              .filter(sale => sale.renewalRequest?.expectedDueDate === request.expectedDueDate);
+            if (pending.length) {
+              if (pending.length !== selectedPlans.length || selectedPlans.some(plan => !pending.some(sale => sale.renewalRequest?.planId === plan.id && Number(sale.priceCop) === Number(billingApproval.items.find(item => item.planId === plan.id)?.amountCents) / 100)))
+                throw new ConflictException('Hay una renovación reportada con otros planes o valores. Revisa ambos registros antes de confirmar.');
+              for (const sale of pending) { sale.paidAt = billingApproval.paidAt; sale.paidBy = billingApproval.verifiedBy; await sales.save(sale); }
+             } else {
+              for (const plan of selectedPlans) await recordAdvisorSale(manager, company, plan, 'billing-' + billingApproval.id, { renewal: true, paidBy });
+              await sales.update({ companyId, operationKey: 'billing-' + billingApproval.id }, { paidAt: billingApproval.paidAt, paidBy: billingApproval.verifiedBy });
+            }
+          }
           if (renewalApproval) {
             const sales = manager.getRepository(AdvisorSale);
             const pending = (await sales.find({ where: { companyId, advisorId: company.advisorId, commissionStage: 'RENEWAL', paidAt: IsNull() } }))
@@ -479,6 +519,9 @@ export class AdminService {
             for (const sale of pending) { sale.paidAt = paidAt; sale.paidBy = paidBy; await sales.save(sale); }
           }
         }
+      }
+      if (billingApproval && request.paymentReceived) {
+        await manager.getRepository(BillingOrder).update(billingApproval.id, { status: 'ACTIVATING', activationAppliedAt: new Date() });
       }
       const assignedCommercial = company.commercial;
       Object.assign(company, tracking);
