@@ -1,4 +1,5 @@
 /** Provider fixtures only. Forms, validations and business records remain the production implementation. */
+import { sharedDemoUnitMeasures } from './shared-demo-unit-measures';
 type Row = { id: number; name: string; code?: string; [key: string]: unknown };
 const rows = (values: Array<[number, string, string?]>): Row[] =>
   values.map(([id, name, code]) => ({ id, name, code }));
@@ -42,12 +43,7 @@ export const sharedDemoCatalogs: Record<string, Row[]> = {
     [1006, 'Cali', '76001'],
     [82, 'Barranquilla', '08001'],
   ]),
-  unit_measures: rows([
-    [70, 'Unidad', '94'],
-    [821, 'Servicio', 'E48'],
-    [23, 'Kilogramo', 'KGM'],
-    [642, 'Hora', 'HUR'],
-  ]),
+  unit_measures: sharedDemoUnitMeasures,
   type_liabilities: rows([
     [117, 'No aplica – Otros', 'R-99-PN'],
     [7, 'Gran contribuyente', 'O-13'],

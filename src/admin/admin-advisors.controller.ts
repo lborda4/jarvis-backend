@@ -41,6 +41,6 @@ export class AdminAdvisorsController {
   @Post() create(@Body() input: AdvisorInput) { return this.advisors.create(input); }
   @Patch(':id') update(@Param('id', ParseUUIDPipe) id: string, @Body() input: AdvisorInput) { return this.advisors.update(id, input); }
   @Post(':id/access') sendAccess(@Param('id', ParseUUIDPipe) id: string) { return this.advisors.sendAccess(id); }
-  @Post(':id/clients/:companyId') assign(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string) { return this.advisors.assignClient(id, companyId); }
+  @Post(':id/clients/:companyId') assign(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string, @Body() input?: { expectedAdvisorId?: string | null }) { return this.advisors.assignClient(id, companyId, false, input?.expectedAdvisorId); }
   @Delete(':id/clients/:companyId') remove(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string) { return this.advisors.assignClient(id, companyId, true); }
 }

@@ -323,3 +323,12 @@ it('allows the issuer RUT lookup while subsequent demo invoices stay simulated',
   await f.api.createInvoice(invoice as never, SHARED_DEMO_TOKEN);
   expect(f.network).not.toHaveBeenCalled();
 });
+
+it('incluye las 1.093 unidades maestras en la demo sin llamadas reales', async () => {
+  const f = setup();
+  const units = await f.api.fetchMasterTable('unit_measures', SHARED_DEMO_TOKEN);
+  expect(units).toHaveLength(1093);
+  expect(units).toEqual(expect.arrayContaining([expect.objectContaining({ code: '94' }), expect.objectContaining({ code: 'KGM' })]));
+  expect(new Set(units.map(unit => unit.id)).size).toBe(1093);
+  expect(f.network).not.toHaveBeenCalled();
+});

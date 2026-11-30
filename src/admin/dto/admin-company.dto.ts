@@ -109,6 +109,8 @@ export class AdminIntegrationItemDto {
 }
 
 export class AdminCompanyListItemDto {
+  @ApiPropertyOptional()
+  isDemo?: boolean;
   @ApiPropertyOptional({ nullable: true, enum: ['VERIFY_PAYMENT', 'PAID', 'ACTIVE'] })
   clientStatus?: 'VERIFY_PAYMENT' | 'PAID' | 'ACTIVE' | null;
 

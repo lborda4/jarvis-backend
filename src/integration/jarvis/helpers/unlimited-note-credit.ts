@@ -1,3 +1,4 @@
+import { SHARED_DEMO_COMPANY_ID } from '../../../advisor/shared-demo.constants';
 import { Logger } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import { Company } from '../../../company/entities/company.entity';
@@ -13,6 +14,8 @@ export type NoteDocumentCreditStatus = 'APPLIED' | 'FAILED' | 'UNCERTAIN' | 'PRO
 /** Only call after a confirmed note emission. Never retry an uncertain external credit. */
 export async function creditUnlimitedNote(db: DataSource, api: NextPymeApiClient, companyId: string,
   noteKey: string, issuedAt = new Date()): Promise<NoteDocumentCreditStatus> {
+  // Demo has unlimited simulated documents; never use the real issuer token for its credits.
+  if (companyId === SHARED_DEMO_COMPANY_ID) return 'SKIPPED';
   let claimed = false;
   let status: NoteDocumentCreditStatus = 'FAILED';
   try {

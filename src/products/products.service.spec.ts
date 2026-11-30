@@ -251,3 +251,17 @@ describe('ProductsService.remove', () => {
     await expect(service.remove('foreign', 'company-1')).rejects.toBeInstanceOf(NotFoundException);
   });
 });
+
+describe('Precios opcionales de productos importados', () => {
+  it.each([{ priceLists: [] }, { priceLists: [{ position: 3, name: 'Precio 3', price: 700, enabled: true }] }])('guarda precios opcionales sin inventar ceros: %j', async ({ priceLists }) => {
+    const { service, productsRepository } = buildService();
+    await service.create(buildValidRequest({ priceLists }), 'company-1');
+    const saved = productsRepository.save.mock.calls[0][0];
+    expect(saved.priceLists).toHaveLength(priceLists.length);
+    if (priceLists.length) expect(saved.priceLists[0]).toMatchObject({ position: 3, price: '700' });
+  });
+  it('rechaza una cuarta posición de precio', async () => {
+    const { service } = buildService();
+    await expect(service.create(buildValidRequest({ priceLists: [{ position: 4, name: 'Extra', price: 100, enabled: true }] }), 'company-1')).rejects.toBeInstanceOf(BadRequestException);
+  });
+});

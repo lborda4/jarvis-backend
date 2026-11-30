@@ -224,7 +224,7 @@ export class ProductsService {
       : [];
 
     const enabledLists = rawLists.filter((list) => list.enabled);
-    if (enabledLists.length === 0) {
+    if (rawLists.length > 0 && enabledLists.length === 0) {
       throw new BadRequestException(
         'Debes tener al menos una lista de precios activa.',
       );
@@ -234,7 +234,7 @@ export class ProductsService {
 
     return rawLists.map((list) => {
       const position = Number(list.position);
-      if (!Number.isInteger(position) || position <= 0) {
+      if (!Number.isInteger(position) || position <= 0 || position > 3) {
         throw new BadRequestException(
           'Cada lista de precios debe tener una posición válida.',
         );

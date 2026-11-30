@@ -59,3 +59,11 @@ it('un fallo local no convierte la emisión confirmada en error',async()=>{
   const {credit,db,api}=setup(); db.query.mockRejectedValue(new Error('database unavailable'));
   await expect(credit()).resolves.toBe('FAILED'); expect(api.assignDocumentPackage).not.toHaveBeenCalled();
 });
+
+it.each(['CREDIT_NOTE', 'DEBIT_NOTE', 'SUPPORT_CREDIT_NOTE', 'PAYROLL_ADJUSTMENT'])('omite el abono externo de %s en la demo sin consultar el token real ni registrar intentos', async kind => {
+  const { credit, db, api } = setup();
+  expect(await credit('ad000000-0000-4000-8000-000000000001', kind + ':DEMO:1')).toBe('SKIPPED');
+  expect(db.query).not.toHaveBeenCalled();
+  expect(db.getRepository).not.toHaveBeenCalled();
+  expect(api.assignDocumentPackage).not.toHaveBeenCalled();
+});

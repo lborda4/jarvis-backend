@@ -1,3 +1,4 @@
+import { applyCompanyAdvisor } from '../helpers/company-advisor-assignment';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
@@ -185,7 +186,7 @@ export class AdvisorAccountService {
       return user;
     });
   }
-  async assignClient(id: string, companyId: string, remove = false) {
+  async assignClient(id: string, companyId: string, remove = false, expectedAdvisorId?: string | null) {
     await this.db.transaction(async manager => {
       const advisor = await manager.getRepository(Advisor).findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!advisor) throw new NotFoundException('Asesor no encontrado.');
@@ -193,8 +194,8 @@ export class AdvisorAccountService {
       const repository = manager.getRepository(Company);
       const company = await repository.findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
       if (!company) throw new NotFoundException('Cliente no encontrado.');
-      if ((remove && company.advisorId !== id) || (!remove && company.advisorId && company.advisorId !== id)) throw new ConflictException('El cliente está asignado a otro asesor. Actualiza la lista antes de cambiarlo.');
-      company.advisorId = remove ? null : id; company.commercial = remove ? null : user.name; await repository.save(company);
+      if (remove && company.advisorId !== id) throw new ConflictException('El cliente está asignado a otro asesor. Actualiza la lista antes de cambiarlo.');
+      applyCompanyAdvisor(company, remove ? null : id, remove ? null : user.name, expectedAdvisorId); await repository.save(company);
     });
     return { advisor: await this.get(id) };
   }

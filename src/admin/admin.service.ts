@@ -1,3 +1,4 @@
+import { applyCompanyAdvisor } from '../auth/helpers/company-advisor-assignment';
 import { BillingOrder } from '../billing/billing-order.entity';
 import { clientLifecycleStatus } from './client-lifecycle';
 import { withBillingOperation } from '../integration/jarvis/helpers/jarvis-billing-operation';
@@ -613,10 +614,12 @@ export class AdminService {
     return this.companyDetails(companyId);
   }
 
-  async updateCompanyProfile(companyId: string, request: { name?: unknown; responsible?: AdminCompanyListItemDto['responsible']; commercial?: unknown; registrationEmail?: string }) {
+  async updateCompanyProfile(companyId: string, request: { name?: unknown; responsible?: AdminCompanyListItemDto['responsible']; commercial?: unknown; advisorId?: string | null; expectedAdvisorId?: string | null; registrationEmail?: string }) {
     if (typeof request?.name !== 'string' || !request.name.trim() || request.name.trim().length > 200) throw new BadRequestException('Indica el nombre del cliente (máximo 200 caracteres).');
     const responsible = this.normalizeResponsible(request.responsible ?? undefined);
     if (request.commercial != null && (typeof request.commercial !== 'string' || request.commercial.trim().length > 120)) throw new BadRequestException('El comercial debe tener hasta 120 caracteres.');
+    if (request.advisorId !== undefined && request.advisorId !== null && (typeof request.advisorId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.advisorId)))
+      throw new BadRequestException('Selecciona un comercial válido.');
     const email = request.registrationEmail === undefined ? undefined : registrationEmail(request.registrationEmail);
     await this.dataSource.transaction(async manager => {
       const repository = manager.getRepository(Company);
@@ -624,7 +627,11 @@ export class AdminService {
       if (!company) throw new NotFoundException('Empresa no encontrada.');
       company.name = (request.name as string).trim();
       company.responsible = responsible;
-      if (!company.advisorId) company.commercial = typeof request.commercial === 'string' ? request.commercial.trim() || null : null;
+      if (request.advisorId !== undefined) {
+        const advisor = request.advisorId ? await manager.getRepository(Advisor).findOne({ where: { id: request.advisorId }, relations: { user: true } }) : null;
+        if (request.advisorId && (!advisor?.user || advisor.user.role !== UserRole.ADVISOR)) throw new NotFoundException('Comercial no encontrado.');
+        applyCompanyAdvisor(company, request.advisorId, advisor?.user.name ?? null, request.expectedAdvisorId);
+      } else if (!company.advisorId) company.commercial = typeof request.commercial === 'string' ? request.commercial.trim() || null : null;
       if (email !== undefined) company.registrationEmail = email;
       await repository.save(company);
     });
@@ -1370,6 +1377,7 @@ export class AdminService {
       id: company.id,
       registrationEmail: company.registrationEmail ?? null,
       advisorId: company.advisorId ?? null,
+      isDemo: Boolean(company.isDemo),
       nit: company.nit,
       jarvisModules: company.jarvisModules ?? [...DEFAULT_JARVIS_MODULES],
       name: company.name,

@@ -119,7 +119,10 @@ it('assigns clients by advisor id, preserves ownership and updates linked names 
   expect(f.events.slice(-2)).toEqual(['lock:advisor', 'lock:company']);
   await f.service.update(advisor.id, { name: 'Laura Gómez', commissionType: 'FIXED', commissionValue: 40000 });
   expect(f.companies[0].commercial).toBe('Laura Gómez'); expect(f.advisors[0].commissionValue).toBe('40000.00');
-  f.companies[0].advisorId = 'other'; await expect(f.service.assignClient(advisor.id, 'client')).rejects.toThrow('otro asesor');
+  f.companies[0].advisorId = 'other'; await f.service.assignClient(advisor.id, 'client', false, 'other');
+  expect(f.companies[0]).toMatchObject({ advisorId: advisor.id, commercial: 'Laura Gómez' });
+  await expect(f.service.assignClient(advisor.id, 'client', false, 'other')).rejects.toThrow('cambió');
+  f.companies[0].advisorId = 'other';
   await expect(f.service.assignClient(advisor.id, 'client', true)).rejects.toThrow('otro asesor');
   f.companies[0].advisorId = advisor.id; await f.service.assignClient(advisor.id, 'client', true);
   expect(f.companies[0]).toMatchObject({ advisorId: null, commercial: null });
