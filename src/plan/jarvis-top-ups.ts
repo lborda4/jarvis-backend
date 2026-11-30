@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Plan } from './entities/plan.entity';
+import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 import type { CommissionClass } from '../advisor/advisor-sale.entity';
 import { TOP_UP_CLASSES } from '../advisor/commission-catalog';
 
@@ -23,8 +24,11 @@ const CATALOG: readonly JarvisTopUp[] = [
 export const listJarvisTopUps = (): JarvisTopUp[] => CATALOG.map(item => ({ ...item, ...(TOP_UP_CLASSES[item.code] ? { commissionClass: TOP_UP_CLASSES[item.code] } : {}) }));
 
 export function isTopUpCompatible(plan: Plan, item: JarvisTopUp): boolean {
+  if (plan.provider !== IntegrationProvider.JARVIS) return false;
   const terms = plan.commercialTerms;
-  if (!terms) return false;
+  // Legacy Jarvis document plans have a quota but predate commercialTerms.
+  // Do not infer payroll capacity or sell documents to unlimited plans.
+  if (!terms) return item.kind === 'DOCUMENTS' && typeof plan.documentLimit === 'number' && plan.documentLimit > 0;
   return item.kind === 'DOCUMENTS'
     ? terms.modules.includes('BILLING') && plan.documentLimit !== null
     : terms.modules.includes('PAYROLL') && terms.employeeLimit !== null;

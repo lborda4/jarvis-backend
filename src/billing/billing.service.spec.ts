@@ -341,3 +341,62 @@ it('exposes only the bank receiving details and treats client reports as unverif
     }),
   ).rejects.toThrow('fecha');
 });
+
+it('muestra las recargas del plan Básico anterior y prepara su pago sin activar documentos', async () => {
+  const f = setup();
+  f.plan.commercialTerms = null;
+  f.plan.code = 'jarvis_basic';
+  f.plan.name = 'Básico';
+  const overview = await f.service.overview(companyId);
+  expect(overview.topUps.map(item => item.code)).toEqual(['documents_10', 'documents_25', 'documents_50', 'documents_100', 'documents_250', 'documents_500']);
+  const order = await f.service.create(companyId, 'user', { ...f.input(), snapshot: overview.snapshot });
+  expect(order).toMatchObject({ status: 'AWAITING_PAYMENT', paidAt: null, amountCents: 2500000 });
+  expect(order.items[0]).toMatchObject({ code: 'documents_10', units: 10, planId });
+  expect(f.integration.planId).toBe(planId);
+  expect(f.integration.jarvisDocumentCycle.id).toBe('cycle');
+  expect(f.company.commercialActivity).toEqual([]);
+  expect(f.integration.topUpOperations).toBeUndefined();
+});
+
+const receiptFile = (content = '%PDF-1.7 receipt') => ({ originalname: '../comprobante.pdf', buffer: Buffer.from(content), mimetype: 'application/pdf' }) as Express.Multer.File;
+const receiptPaidOn = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+it('guarda el comprobante sin referencia y no expone su contenido ni confirma el ingreso', async () => {
+  const f = setup(), order = await f.service.create(companyId, 'user', f.input());
+  const report = await f.service.reportPayment(companyId, order.id, { paidOn: receiptPaidOn(), notes: 'Mi transferencia' }, receiptFile());
+  expect(report).toMatchObject({ status: 'PAYMENT_REPORTED', paidAt: null, paymentReport: { reference: '', receipt: { name: 'comprobante.pdf', mimeType: 'application/pdf', size: 16 } } });
+  expect(JSON.stringify(report)).not.toContain('dataBase64');
+  expect(f.rows[0].paymentReport.receipt.dataBase64).toBe(receiptFile().buffer.toString('base64'));
+  expect(f.rows[0].verifiedBy).toBeFalsy();
+  expect(f.company.commercialActivity).toEqual([]);
+  const again = await f.service.reportPayment(companyId, order.id, { paidOn: receiptPaidOn() }, receiptFile('%PDF-different'));
+  expect(again.paymentReport?.receipt?.size).toBe(16);
+});
+it('descarga el comprobante solo para su empresa o por la ruta administrativa', async () => {
+  const f = setup(), order = await f.service.create(companyId, 'user', f.input());
+  await f.service.reportPayment(companyId, order.id, { paidOn: receiptPaidOn() }, receiptFile());
+  await expect(f.service.paymentReceipt(order.id, 'other-company')).rejects.toThrow('No se encontró');
+  for (const owner of [companyId, undefined]) {
+    const result = await f.service.paymentReceipt(order.id, owner), chunks: Buffer[] = [];
+    for await (const chunk of result.getStream()) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks)).toEqual(receiptFile().buffer);
+    expect(result.getHeaders().type).toBe('application/pdf');
+  }
+});
+it.each([
+  undefined,
+  receiptFile('executable disguised as PDF'),
+  { ...receiptFile(), buffer: Buffer.alloc(10 * 1024 * 1024 + 1) },
+])('rechaza el comprobante ausente, falso o demasiado grande sin reportar el pago', async file => {
+  const f = setup(), order = await f.service.create(companyId, 'user', f.input());
+  await expect(f.service.reportPayment(companyId, order.id, { paidOn: receiptPaidOn() }, file as Express.Multer.File)).rejects.toThrow();
+  expect(f.rows[0].status).toBe('AWAITING_PAYMENT');
+  expect(f.rows[0].paymentReport).toBeFalsy();
+});
+it('acepta comprobantes PNG y JPEG y rechaza cargas para otra empresa', async () => {
+  for (const [content, mimeType] of [[Buffer.from('89504e470d0a1a0a', 'hex'), 'image/png'], [Buffer.from('ffd8ffe0ffd9', 'hex'), 'image/jpeg']] as const) {
+    const f = setup(), order = await f.service.create(companyId, 'user', f.input());
+    const file = { ...receiptFile(), buffer: content, originalname: 'comprobante.png' };
+    await expect(f.service.reportPayment('other-company', order.id, { paidOn: receiptPaidOn() }, file)).rejects.toThrow();
+    expect((await f.service.reportPayment(companyId, order.id, { paidOn: receiptPaidOn() }, file)).paymentReport?.receipt?.mimeType).toBe(mimeType);
+  }
+});

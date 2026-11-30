@@ -392,14 +392,14 @@ export class NextPymeApiClient {
     @Optional() demoTransport?: SharedDemoTransport,
   ) { installSharedDemoTransport(httpService, demoTransport); }
 
-  /** Assignment only. The supplied curl uses POST with an empty body; do not log this response (contains P12 passwords). */
+  /** NextPyme certificates-listing accepts GET (POST returns 405). Never log its response (contains P12 passwords). */
   async getCertificateTerm(companyNit: string, companyToken: string): Promise<JarvisCertificateTerm> {
     const token = this.requireToken(companyToken);
     const nit = String(companyNit ?? '').trim().split('-')[0];
     if (!/^\d{5,15}$/.test(nit)) throw new BadGatewayException('El NIT de la empresa no es válido para consultar su certificado digital.');
     let responseStatus: number | undefined;
     try {
-      const response = await firstValueFrom(this.httpService.post<unknown>(`${this.getBaseUrl()}/certificates-listing/${nit}`, '', {
+      const response = await firstValueFrom(this.httpService.get<unknown>(`${this.getBaseUrl()}/certificates-listing/${nit}`, {
         headers: this.buildAuthHeaders(token), timeout: 20000, validateStatus: () => true,
       }));
       responseStatus = response.status;

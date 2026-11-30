@@ -1,3 +1,5 @@
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_INVOICE_ATTACHMENT_BYTES } from '../integration/jarvis/helpers/jarvis-invoice-attachment.helper';
 import {
   BadRequestException,
   Body,
@@ -7,6 +9,9 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Header,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/interfaces/jwt-payload.interface';
@@ -47,12 +52,20 @@ export class BillingController {
   ) {
     return this.billing.paymentInstructions(this.company(user), id);
   }
-  @Post('orders/:id/report-payment') reportPayment(
+  @Get('orders/:id/receipt')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  receipt(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.billing.paymentReceipt(id, this.company(user));
+  }
+  @Post('orders/:id/report-payment')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_INVOICE_ATTACHMENT_BYTES, files: 1, fields: 3 } })) reportPayment(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() input: { reference: string; paidOn: string; notes?: string },
+    @Body() input: { reference?: string; paidOn: string; notes?: string },
+    @UploadedFile() file?: Express.Multer.File,
   ) {
-    return this.billing.reportPayment(this.company(user), id, input);
+    return this.billing.reportPayment(this.company(user), id, input, file);
   }
   @Post('orders/:id/checkout') checkout(
     @CurrentUser() user: AuthenticatedUser,

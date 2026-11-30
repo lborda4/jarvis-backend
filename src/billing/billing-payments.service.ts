@@ -71,6 +71,7 @@ export class BillingPaymentsService {
       pageSize: 10,
     };
   }
+  receipt(id: string) { return this.billing.paymentReceipt(id); }
   async confirm(
     id: string,
     userId: string,

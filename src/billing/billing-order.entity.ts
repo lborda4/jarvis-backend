@@ -1,3 +1,4 @@
+import type { StoredInvoiceAttachment } from '../integration/jarvis/helpers/jarvis-invoice-attachment.helper';
 import {
   Column,
   CreateDateColumn,
@@ -70,7 +71,7 @@ export class BillingOrder {
   })
   providerPaymentId: string | null;
   @Column({ name: 'payment_report', type: 'jsonb', nullable: true })
-  paymentReport: { reference: string; paidOn: string; notes: string } | null;
+  paymentReport: { reference: string; paidOn: string; notes: string; receipt?: StoredInvoiceAttachment } | null;
   @Column({ name: 'reported_at', type: 'timestamptz', nullable: true })
   reportedAt: Date | null;
   @Column({ name: 'verified_by', type: 'uuid', nullable: true }) verifiedBy:

@@ -41,3 +41,16 @@ it('suma varias recargas del mismo tipo y conserva precio y comision de cada pro
   expect(items.find(item => item.code === 'documents_100')).toMatchObject({ priceCop: 149900, commissionClass: 'PLUS' });
   expect(() => resolveJarvisTopUps(combo, Array(21).fill('documents_10'))).toThrow();
 });
+
+it('permite recargas de documentos de planes Jarvis anteriores como Básico sin cambiar su plan', () => {
+  const legacy = { provider: 'JARVIS', code: 'jarvis_basic', documentLimit: 100, commercialTerms: null } as Plan;
+  expect(resolveJarvisTopUps(legacy, ['documents_10', 'documents_25'])).toEqual([
+    expect.objectContaining({ code: 'documents_10', units: 10, priceCop: 25000 }),
+    expect.objectContaining({ code: 'documents_25', units: 25, priceCop: 45000 }),
+  ]);
+  expect(legacy.commercialTerms).toBeNull();
+  expect(legacy.documentLimit).toBe(100);
+  for (const invalid of [{ ...legacy, documentLimit: null }, { ...legacy, documentLimit: 0 }, { ...legacy, provider: 'SIIGO' }])
+    expect(() => resolveJarvisTopUps(invalid as Plan, ['documents_10'])).toThrow('no corresponde');
+  expect(() => resolveJarvisTopUps(legacy, ['payroll_1'])).toThrow('no corresponde');
+});

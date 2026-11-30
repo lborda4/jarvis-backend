@@ -1,3 +1,4 @@
+import { attachmentMetadata, readInvoiceAttachment } from '../integration/jarvis/helpers/jarvis-invoice-attachment.helper';
 import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { BILLING_BANK_TRANSFER } from './bank-transfer.config';
 import {
@@ -8,6 +9,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  StreamableFile,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import { DataSource, MoreThan } from 'typeorm';
@@ -298,7 +300,7 @@ export class BillingService {
       createdAt: order.createdAt.toISOString(),
       paidAt: order.paidAt?.toISOString() ?? null,
       reportedAt: order.reportedAt?.toISOString() ?? null,
-      paymentReport: order.paymentReport ?? null,
+      paymentReport: order.paymentReport ? { ...order.paymentReport, ...(order.paymentReport.receipt ? { receipt: attachmentMetadata(order.paymentReport.receipt) } : {}) } : null,
       reviewMessage: order.reviewMessage ?? null,
     };
   }
@@ -519,7 +521,8 @@ export class BillingService {
   async reportPayment(
     companyId: string,
     id: string,
-    input: { reference: string; paidOn: string; notes?: string },
+    input: { reference?: string; paidOn: string; notes?: string },
+    file?: Express.Multer.File,
   ) {
     const reference =
       typeof input?.reference === 'string' ? input.reference.trim() : '';
@@ -532,7 +535,8 @@ export class BillingService {
       day: '2-digit',
     }).format(new Date());
     if (
-      reference.length < 4 ||
+      (!reference && !file) ||
+      (Boolean(reference) && reference.length < 4) ||
       reference.length > 120 ||
       typeof paidOn !== 'string' ||
       !/^20\d{2}-[01]\d-[0-3]\d$/.test(paidOn) ||
@@ -542,7 +546,7 @@ export class BillingService {
       notes.length > 500
     )
       throw new BadRequestException(
-        'Indica la referencia y una fecha de pago válida. La nota admite hasta 500 caracteres.',
+        'Adjunta el comprobante e indica una fecha de pago válida. La nota admite hasta 500 caracteres.',
       );
     return this.db.transaction(async (manager) => {
       const company = await manager.getRepository(Company).findOne({
@@ -576,12 +580,19 @@ export class BillingService {
         throw new BadRequestException(
           'La fecha de pago no puede ser anterior a la compra.',
         );
-      order.paymentReport = { reference, paidOn, notes };
+      order.paymentReport = { reference, paidOn, notes, ...(file ? { receipt: readInvoiceAttachment(file) } : {}) };
       order.reportedAt = new Date();
       order.reviewMessage = null;
       order.status = 'PAYMENT_REPORTED';
       return this.response(await repository.save(order));
     });
+  }
+  async paymentReceipt(id: string, companyId?: string) {
+    const order = await this.db.getRepository(BillingOrder).findOne({ where: { id, ...(companyId ? { companyId } : {}) } });
+    const receipt = order?.paymentReport?.receipt;
+    if (!receipt?.dataBase64) throw new NotFoundException('No se encontró el comprobante de esta compra.');
+    const buffer = Buffer.from(receipt.dataBase64, 'base64');
+    return new StreamableFile(buffer, { type: receipt.mimeType, length: buffer.length, disposition: `attachment; filename*=UTF-8''${encodeURIComponent(receipt.name)}` });
   }
   async checkout(companyId: string, id: string) {
     const order = await this.db

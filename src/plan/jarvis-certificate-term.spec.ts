@@ -24,31 +24,31 @@ it.each([null, { success: false, certificates: [] }, { success: true, certificat
   expect(() => parseJarvisCertificateTerm(payload)).toThrow('vencimiento válida');
 });
 
-it('usa POST con cuerpo vacío al NIT consultado y devuelve solo las fechas', async () => {
-  const http = { post: jest.fn().mockReturnValue(of({ status: 200, data: response() })) };
+it('consulta por GET el NIT indicado y devuelve solo las fechas', async () => {
+  const http = { get: jest.fn().mockReturnValue(of({ status: 200, data: response() })) };
   const config = { get: jest.fn((key: string) => key === 'nextPyme.baseUrl' ? 'https://example.test/api/ubl2.1' : undefined) };
   const client = new NextPymeApiClient(http as never, config as never);
   expect((await client.getCertificateTerm('902086460-1', 'company-token')).endsAt).toBe('2023-12-06T19:59:06.000Z');
-  expect(http.post).toHaveBeenCalledTimes(1);
-  expect(http.post).toHaveBeenCalledWith('https://example.test/api/ubl2.1/certificates-listing/902086460', '', expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer company-token', Accept: 'application/json', 'Content-Type': 'application/json' }) }));
-  http.post.mockReturnValueOnce(throwError(() => new Error('private remote body and token')));
+  expect(http.get).toHaveBeenCalledTimes(1);
+  expect(http.get).toHaveBeenCalledWith('https://example.test/api/ubl2.1/certificates-listing/902086460', expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer company-token', Accept: 'application/json', 'Content-Type': 'application/json' }) }));
+  http.get.mockReturnValueOnce(throwError(() => new Error('private remote body and token')));
   await expect(client.getCertificateTerm('902086460', 'company-token')).rejects.toThrow('No se pudo consultar');
-  http.post.mockReturnValueOnce(of({ status: 401, data: response() }));
+  http.get.mockReturnValueOnce(of({ status: 401, data: response() }));
   await expect(client.getCertificateTerm('902086460', 'company-token')).rejects.toThrow('No se pudo consultar');
 });
 
 it('logs certificate failure status and stage without tokens, response bodies or P12 secrets', async () => {
   const log = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   try {
-    const http = { post: jest.fn() };
+    const http = { get: jest.fn() };
     const config = { get: jest.fn((key: string) => key === 'nextPyme.baseUrl' ? 'https://example.test/api/ubl2.1' : undefined) };
     const client = new NextPymeApiClient(http as never, config as never);
     for (const [status, reason] of [[401, 'http-error'], [404, 'http-error'], [200, 'invalid-certificate']] as const) {
-      http.post.mockReturnValueOnce(of({ status, data: { success: true, certificates: [], password: 'p12-secret' } }));
+      http.get.mockReturnValueOnce(of({ status, data: { success: true, certificates: [], password: 'p12-secret' } }));
       await expect(client.getCertificateTerm('902086460', 'private-token')).rejects.toThrow();
       expect(log).toHaveBeenLastCalledWith('[certificate] nit=902086460 status=' + status + ' reason=' + reason);
     }
-    http.post.mockReturnValueOnce(throwError(() => new Error('private-network-response')));
+    http.get.mockReturnValueOnce(throwError(() => new Error('private-network-response')));
     await expect(client.getCertificateTerm('902086460', 'private-token')).rejects.toThrow();
     expect(log).toHaveBeenLastCalledWith('[certificate] nit=902086460 status=none reason=network-error');
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/p12-secret|private-token|private-network-response/);

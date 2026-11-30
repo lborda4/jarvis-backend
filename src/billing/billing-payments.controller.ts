@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -23,6 +24,10 @@ export class BillingPaymentsController {
   ) {
     return this.payments.list(page, companyId);
   }
+  @Get(':id/receipt')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  receipt(@Param('id', ParseUUIDPipe) id: string) { return this.payments.receipt(id); }
   @Post(':id/confirm') confirm(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
