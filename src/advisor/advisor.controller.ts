@@ -53,6 +53,16 @@ export class AdvisorController {
   @Get('commissions') async commissions(@CurrentUser() user: AuthenticatedUser, @Query('month') month?: string) {
     return this.sales.report(month, (await this.profile(user)).id);
   }
+  @Get('companies/:companyId') async clientDetails(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string) {
+    return this.portal.clientDetails(companyId, (await this.profile(user)).id);
+  }
+  @Get('companies/:companyId/credentials') async clientCredentials(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string) {
+    return this.admin.advisorClientCredentials(companyId, (await this.profile(user)).id);
+  }
+  @Post('companies/:companyId/credentials') async saveClientCredentials(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Body() input: { nextPymeToken?: string; idSoftware?: string | null }) {
+    return this.admin.updateAdvisorClientCredentials(companyId, (await this.profile(user)).id, input);
+  }
   @Post('companies/:companyId/renewal') async reportRenewal(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string,
     @Body() input: { expectedDueDate?: string | null; expectedJarvisCycleId?: string | null; planIds?: string[] }) {
     return this.admin.requestAdvisorRenewal(companyId, (await this.profile(user)).id, input);

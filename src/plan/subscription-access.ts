@@ -1,4 +1,4 @@
-import { companyTrackingDueDate, trackingToday } from '../admin/company-tracking';
+import { certificateExpiration, companyCertificateExpiration, trackingToday } from '../admin/company-tracking';
 import type { Integration } from '../integration/entities/integration.entity';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 import { jarvisSubscriptionPeriod } from './jarvis-subscription';
@@ -6,8 +6,8 @@ import { jarvisSubscriptionPeriod } from './jarvis-subscription';
 export function subscriptionAccess(integration: Integration, now = new Date()) {
   const jarvis = integration.provider === IntegrationProvider.JARVIS;
   const period = jarvis ? jarvisSubscriptionPeriod(integration, now) : null;
-  const due = !jarvis && integration.company ? companyTrackingDueDate(integration.company) : null;
-  const end = period?.end ?? (due ? new Date(due + 'T00:00:00-05:00') : null);
+  const end = jarvis ? period?.end ?? null
+    : certificateExpiration(integration.jarvisCertificateTerm) ?? (integration.company ? companyCertificateExpiration(integration.company) : null);
   const expired = end !== null && now >= end;
   const notStarted = period?.notStarted ?? false;
   const suspended = integration.subscriptionStatus === 'SUSPENDED' || integration.subscriptionStatus === 'CANCELLED';

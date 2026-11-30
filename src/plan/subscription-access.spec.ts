@@ -19,10 +19,10 @@ const build = (provider = IntegrationProvider.JARVIS) => ({
 describe('subscription expiration and fresh document cycles', () => {
   beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(now); });
   afterEach(() => jest.useRealTimers());
-  it('expires SIIGO at the beginning of its due date in Colombia', () => {
+  it('expires SIIGO at the exact saved certificate time', () => {
     const integration = build(IntegrationProvider.SIIGO);
-    expect(subscriptionAccess(integration, new Date('2027-01-01T04:59:59Z')).canWrite).toBe(true);
-    expect(subscriptionAccess(integration, new Date('2027-01-01T05:00:00Z'))).toMatchObject({ expired: true, canWrite: false, daysRemaining: 0 });
+    expect(subscriptionAccess(integration, new Date('2027-01-01T14:59:59Z')).canWrite).toBe(true);
+    expect(subscriptionAccess(integration, new Date('2027-01-01T15:00:00Z'))).toMatchObject({ expired: true, canWrite: false, daysRemaining: 0 });
     expect(subscriptionAccess(integration, new Date('2026-12-22T05:00:00Z')).daysRemaining).toBe(10);
   });
   it('keeps the exact certificate expiration time for Jarvis and exposes ten calendar days', () => {
@@ -65,14 +65,14 @@ describe('server read-only enforcement', () => {
   });
   it.each(['/invoices/import', '/integrations/siigo/purchases', '/products', '/import-sessions/a'])('rejects an expired SIIGO write to %s before the handler', async path => {
     const integration = build(IntegrationProvider.SIIGO);
-    integration.company.trackingPeriodStart = '2020-01-01';
+    integration.jarvisCertificateTerm!.endsAt = '2020-01-01T05:00:00Z';
     const repository = { findAllByCompanyId: jest.fn().mockResolvedValue([integration]) };
     const next = { handle: jest.fn(() => of('write')) };
     await expect(new SubscriptionAccessInterceptor(repository as never).intercept(context('POST', path), next)).rejects.toBeInstanceOf(ForbiddenException);
     expect(repository.findAllByCompanyId).toHaveBeenCalledWith('client-a'); expect(next.handle).not.toHaveBeenCalled();
   });
   it('selects the explicit provider and keeps admin renewal and authentication accessible', async () => {
-    const siigo = build(IntegrationProvider.SIIGO); siigo.company.trackingPeriodStart = '2020-01-01';
+    const siigo = build(IntegrationProvider.SIIGO); siigo.jarvisCertificateTerm!.endsAt = '2020-01-01T05:00:00Z';
     const jarvis = build();
     const repository = { findAllByCompanyId: jest.fn().mockResolvedValue([siigo, jarvis]) };
     const next = { handle: jest.fn(() => of('write')) };
@@ -81,4 +81,12 @@ describe('server read-only enforcement', () => {
     for (const path of ['/admin/companies/a/tracking', '/auth/login', '/subscriptions/access']) expect(isSubscriptionMutation('POST', path)).toBe(false);
     expect(isSubscriptionMutation('POST', '/integrations/jarvis/terceros/lookup-nit')).toBe(false);
   });
+});
+
+it.each([IntegrationProvider.JARVIS, IntegrationProvider.SIIGO])('does not expire %s from company creation or plan anniversaries without a certificate', provider => {
+  const integration = build(provider);
+  integration.jarvisCertificateTerm = null;
+  integration.subscriptionStartedAt = new Date('2020-01-01T05:00:00Z');
+  integration.plan!.commercialTerms = { billingMonths: 12 } as never;
+  expect(subscriptionAccess(integration, now)).toMatchObject({ expiresAt: null, daysRemaining: null, expired: false, canWrite: true });
 });

@@ -13,7 +13,7 @@ export class CompaniesRepository {
   findById(id: string): Promise<Company | null> {
     return this.repository.findOne({
       where: { id },
-      relations: { userCompanies: { user: true } },
+      relations: { userCompanies: { user: true }, integrations: true },
     });
   }
 

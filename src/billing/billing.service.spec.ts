@@ -138,6 +138,7 @@ function setup() {
     db,
     subscriptions as never,
     new UnconfiguredBillingCheckoutGateway(),
+    { getCertificateTerm: jest.fn() } as never,
   );
   const input = () => ({
     clientRequestId: requestId,
@@ -211,7 +212,7 @@ it('rejects demo purchases, incompatible packages, stale cycles and expired-plan
   await expect(f.service.create(companyId, 'user', input)).rejects.toThrow(
     'período cambiaron',
   );
-  f.integration.subscriptionStartedAt = new Date('2020-01-01');
+  f.integration.jarvisCertificateTerm = { startsAt: '2020-01-01T05:00:00Z', endsAt: '2021-01-01T05:00:00Z', checkedAt: '2020-01-01T05:00:00Z' };
   await expect(f.service.create(companyId, 'user', f.input())).rejects.toThrow(
     'Renueva',
   );

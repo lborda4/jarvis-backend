@@ -40,6 +40,19 @@ export class AdvisorPortalService {
       paymentStatus: commissions.pending.some(sale => sale.companyId === company.id) ? 'PENDING' : company.commercialActivity?.some(item => item.kind === 'PAYMENT') ? 'PAID' : 'PENDING', plans: company.integrations.filter(item => item.active && item.plan).map(item => ({ name: item.plan!.name, provider: item.provider })) }))),
       commissions };
   }
+  async clientDetails(companyId: string, advisorId: string) {
+    const company = await this.db.getRepository(Company).findOne({
+      where: { id: companyId, advisorId, isDemo: false },
+      relations: { integrations: { plan: true }, userCompanies: { user: true } },
+    });
+    if (!company) throw new NotFoundException('Cliente no encontrado en la cartera del asesor.');
+    const [summary, payments] = await Promise.all([
+      this.admin.advisorCompanySummary(company), this.sales.report(undefined, advisorId, companyId),
+    ]);
+    return { company: summary, activity: (company.commercialActivity ?? []).filter(item => item.kind === 'PAYMENT'),
+      payments: { pending: payments.pending, paid: payments.paid } };
+  }
+
   async create(advisor: Advisor, user: AuthenticatedUser, input: CreateAdminCompanyRequestDto) {
     const response = await this.admin.createCompany(input, user.userId, advisor);
     response.welcome = await this.invitations.send(response.company.id, response.company.registrationEmail, user.userId);

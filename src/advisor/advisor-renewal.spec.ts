@@ -67,7 +67,7 @@ it('admin approval renews the company and recognizes the original commission onc
   expect(f.rows[0]).toMatchObject({paidBy:'administrator',paidAt:expect.any(Date),commissionCop:'6995.00'});
   expect(f.company.trackingLastPaidAt).toBeInstanceOf(Date);
   expect(f.input().expectedJarvisCycleId).not.toBe(original.expectedJarvisCycleId);
-  expect(f.input().expectedDueDate).not.toBe(original.expectedDueDate);
+  expect(f.input().expectedDueDate).toBeNull();
   expect(f.integration.commercialTopUps).toEqual([]);
   await f.service.registerPayment(f.rows[0].id,'another-admin');
   expect(f.rows[0].paidAt).toBe(paidAt);
@@ -128,4 +128,16 @@ it('authorizes all selected integrations together and clears their pending balan
   await f.service.registerPayment(f.rows[0].id, 'admin');
   expect(f.rows.map(row => row.paidAt)).toEqual(paymentDates);
   expect(f.company.commercialActivity).toHaveLength(1);
+});
+
+it('can report a later renewal with an unchanged or absent certificate expiry without duplicating the previous sale', async () => {
+  const f = setup();
+  await f.admin.requestAdvisorRenewal('client', 'owner', f.input());
+  await f.service.registerPayment(f.rows[0].id, 'admin');
+  expect(f.input().expectedDueDate).toBeNull();
+  await f.admin.requestAdvisorRenewal('client', 'owner', f.input());
+  await f.admin.requestAdvisorRenewal('client', 'owner', f.input());
+  expect(f.rows).toHaveLength(2);
+  expect(f.rows[0].paidAt).not.toBeNull();
+  expect(f.rows[1].paidAt).toBeNull();
 });

@@ -337,14 +337,61 @@ export class AdminService {
     return { ...summary, nextPymeToken: null, technicalKey: null, inviteCode: '', idSoftware: null };
   }
 
+  async advisorClientCredentials(companyId: string, advisorId: string) {
+    const company = await this.companiesRepository.findById(companyId);
+    if (!company || company.isDemo || company.advisorId !== advisorId)
+      throw new NotFoundException('Cliente no encontrado en la cartera del asesor.');
+    const integration = company.integrations?.find(item => item.active && item.provider === IntegrationProvider.JARVIS)
+      ?? company.integrations?.find(item => item.active && item.provider === IntegrationProvider.SIIGO);
+    return { hasNextPymeToken: Boolean(company.nextPymeToken?.trim()),
+      idSoftware: this.credentialField(integration?.credentials, 'id_software', 'idSoftware') };
+  }
+
+  async updateAdvisorClientCredentials(companyId: string, advisorId: string, input: { nextPymeToken?: string; idSoftware?: string | null }) {
+    if (!input || (input.nextPymeToken !== undefined && (typeof input.nextPymeToken !== 'string' || input.nextPymeToken.trim().length > 8192)) ||
+        (input.idSoftware !== undefined && input.idSoftware !== null && (typeof input.idSoftware !== 'string' || input.idSoftware.trim().length > 255)))
+      throw new BadRequestException('Revisa el token de NextPyme y el ID de software.');
+    // Check ownership before any provider call, and again under the company lock.
+    await this.advisorClientCredentials(companyId, advisorId);
+    await withBillingOperation(this.dataSource, companyId, 'configure', async () => this.dataSource.transaction(async manager => {
+      const companies = manager.getRepository(Company);
+      const company = await companies.findOne({ where: { id: companyId, advisorId, isDemo: false }, lock: { mode: 'pessimistic_write' } });
+      if (!company) throw new NotFoundException('Cliente no encontrado en la cartera del asesor.');
+      const integrations = manager.getRepository(Integration);
+      const targets = (await integrations.find({ where: { companyId, active: true } }))
+        .filter(item => [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(item.provider));
+      if (!targets.length) throw new BadRequestException('La empresa no tiene integración Jarvis o Siigo.');
+      const token = input.nextPymeToken?.trim();
+      if (token) {
+        const [state] = await manager.query('SELECT configuration FROM jarvis_billing_environments WHERE company_id=$1', [companyId]);
+        const environment = state?.configuration?.pending ? state.configuration.target : state?.configuration?.current;
+        if (environment === 2) await this.nextPymeApiClient.configureBillingEnvironment(2, token);
+        else await this.nextPymeApiClient.configureProductionEnvironment(token);
+        company.nextPymeToken = token;
+        await companies.save(company);
+      }
+      if (input.idSoftware !== undefined) {
+        for (const integration of targets) {
+          const credentials = { ...integration.credentials } as Record<string, unknown>;
+          delete credentials.idSoftware; delete credentials.IDSoftware;
+          if (input.idSoftware?.trim()) credentials.id_software = input.idSoftware.trim();
+          else delete credentials.id_software;
+          integration.credentials = credentials;
+          await integrations.save(integration);
+        }
+      }
+    }));
+    return { message: 'Configuración del cliente guardada.' };
+  }
+
   async requestAdvisorRenewal(companyId: string, advisorId: string, input: { expectedDueDate?: string | null; expectedJarvisCycleId?: string | null; planIds?: string[] }) {
     await this.dataSource.transaction(async manager => {
       const company = await manager.getRepository(Company).findOne({ where: { id: companyId, advisorId }, lock: { mode: 'pessimistic_write' } });
       if (!company) throw new NotFoundException('Cliente no encontrado en la cartera del asesor.');
-      const dueDate = companyTrackingDueDate(company);
+      const integrations = await manager.getRepository(Integration).find({ where: { companyId, active: true }, relations: { plan: true } });
+      const dueDate = companyTrackingDueDate({ ...company, integrations });
       if (input?.expectedDueDate === undefined || input.expectedDueDate !== dueDate)
         throw new ConflictException('El vencimiento cambió. Actualiza los clientes antes de reportar la renovación.');
-      const integrations = await manager.getRepository(Integration).find({ where: { companyId, active: true }, relations: { plan: true } });
       const jarvis = integrations.find(item => item.provider === IntegrationProvider.JARVIS);
       if (input.expectedJarvisCycleId !== (jarvis?.jarvisDocumentCycle?.id ?? null))
         throw new ConflictException('El período cambió. Actualiza los clientes antes de reportar la renovación.');
@@ -370,7 +417,7 @@ export class AdminService {
         return;
       }
       const months = plans.find(plan => plan.provider === IntegrationProvider.JARVIS)?.commercialTerms?.billingMonths ?? company.billingMonths ?? billingMonthsFromCycle(company.billingCycle) ?? 12;
-      for (const plan of plans) await recordAdvisorSale(manager, company, plan, `renewal-${dueDate}-${plan.provider}`, {
+      for (const plan of plans) await recordAdvisorSale(manager, company, plan, `renewal-${dueDate}-${jarvis?.jarvisDocumentCycle?.id ?? company.trackingLastPaidAt?.toISOString() ?? 'initial'}-${plan.provider}`, {
         renewal: true, renewalRequest: { expectedDueDate: dueDate, expectedJarvisCycleId: jarvis?.jarvisDocumentCycle?.id ?? null,
           billingMonths: months, planId: plan.id, plans: selection },
       });
@@ -432,7 +479,7 @@ export class AdminService {
     }
     const company = await this.dataSource.transaction(async manager => {
       const repository = manager.getRepository(Company);
-      const company = await repository.findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
+      const company = await repository.findOne({ where: { id: companyId }, relations: { integrations: true }, lock: { mode: 'pessimistic_write', tables: ['companies'] } });
       if (!company) throw new NotFoundException('Empresa no encontrada.');
       if (request.paymentReceived) {
         if (billingApproval) {
@@ -463,6 +510,9 @@ export class AdminService {
             if (plan.provider === IntegrationProvider.JARVIS && plan.commercialTerms) company.jarvisModules = validateJarvisModules(plan.commercialTerms.modules);
           }
         }
+        if (!renewalApproval && !billingApproval &&
+            (request.expectedLastPaidAt ?? null) !== (company.trackingLastPaidAt?.toISOString() ?? null))
+          throw new ConflictException('El último pago cambió. Actualiza el seguimiento antes de registrar otro pago.');
         const currentDueDate = companyTrackingDueDate(company);
         if (request.expectedDueDate === undefined || request.expectedDueDate !== currentDueDate) throw new ConflictException('El vencimiento cambió. Actualiza el seguimiento antes de registrar otro pago.');
         const now = new Date();

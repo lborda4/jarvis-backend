@@ -108,7 +108,7 @@ function fixture() {
   ]);
   const manager: any = { getRepository: (entity) => repositories.get(entity) };
   const db: any = { ...manager, transaction: async (work) => work(manager) };
-  const billing = new BillingService(db, {} as never, {} as never);
+  const billing = new BillingService(db, {} as never, {} as never, {} as never);
   const admin = {
     applyCompanyJarvisTopUp: jest.fn(async () => ({
       operation: { status: 'APPLIED' },

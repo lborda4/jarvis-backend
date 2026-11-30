@@ -23,6 +23,16 @@ export class AdminAdvisorsController {
   @Post(':id/companies') async createClient(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser, @Body() input: CreateAdminCompanyRequestDto) {
     return this.portal.create(await this.portal.profile(id), user, input);
   }
+  @Get(':id/companies/:companyId') async clientDetails(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string) {
+    return this.portal.clientDetails(companyId, (await this.portal.profile(id)).id);
+  }
+  @Get(':id/companies/:companyId/credentials') async clientCredentials(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string) {
+    return this.admin.advisorClientCredentials(companyId, (await this.portal.profile(id)).id);
+  }
+  @Post(':id/companies/:companyId/credentials') async saveClientCredentials(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Body() input: { nextPymeToken?: string; idSoftware?: string | null }) {
+    return this.admin.updateAdvisorClientCredentials(companyId, (await this.portal.profile(id)).id, input);
+  }
   @Post(':id/companies/:companyId/renewal') async reportRenewal(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string,
     @Body() input: { expectedDueDate?: string | null; expectedJarvisCycleId?: string | null; planIds?: string[] }) {
     return this.admin.requestAdvisorRenewal(companyId, (await this.portal.profile(id)).id, input);

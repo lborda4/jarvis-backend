@@ -497,6 +497,8 @@ export class LookupAdminCompanyNameResponseDto {
 }
 
 export class UpdateCompanyTrackingDto {
+  @ApiPropertyOptional({ nullable: true, description: 'Último pago visto al abrir el seguimiento; evita registrar dos veces el mismo pago aunque el certificado no cambie.' })
+  expectedLastPaidAt?: string | null;
   @ApiPropertyOptional({ nullable: true, description: 'Período Jarvis visto al registrar el pago; evita renovar dos veces.' })
   expectedJarvisCycleId?: string | null;
   @ApiPropertyOptional({ description: 'Registrar el pago y renovar un período. Omitir o false al editar otros campos.' })

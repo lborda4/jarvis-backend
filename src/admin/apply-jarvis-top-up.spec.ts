@@ -107,7 +107,7 @@ it('rechaza compras en suscripciones vencidas o suspendidas y recargas ajenas al
   await expect(apply('invalid-operation-01', ['unknown'])).rejects.toThrow();
   mutate({ subscriptionStatus: 'SUSPENDED' as never });
   await expect(apply('suspended-operation1')).rejects.toThrow('vigente');
-  mutate({ subscriptionStatus: 'ACTIVE' as never, subscriptionStartedAt: new Date('2025-01-01T12:00:00Z') });
+  mutate({ subscriptionStatus: 'ACTIVE' as never, jarvisCertificateTerm: { startsAt: '2025-01-01T12:00:00Z', endsAt: '2026-01-01T12:00:00Z', checkedAt: '2025-01-01T12:00:00Z' } });
   await expect(apply('expired-operation-01')).rejects.toThrow('vigente');
   expect(assign).not.toHaveBeenCalled();
 });

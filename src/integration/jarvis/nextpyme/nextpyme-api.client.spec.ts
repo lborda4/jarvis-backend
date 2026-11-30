@@ -1006,3 +1006,11 @@ it('reutiliza solo los campos de configuraci\u00f3n devueltos por la b\u00fasque
   expect(httpService.put.mock.calls[0][1]).not.toHaveProperty('id');
   expect(httpService.put.mock.calls[0][1]).not.toHaveProperty('number');
 });
+
+it('consulta el vencimiento real del certificado por NIT en certificates-listing de NextPyme', async () => {
+  const { client, httpService } = buildClient({ 'nextPyme.baseUrl': 'https://api.nextpyme.plus/api/ubl2.1/' });
+  httpService.post.mockReturnValue(of({ status: 200, data: { success: true, certificates: [{ expiration_date: '2027-11-15 12:00:00' }] } }));
+  expect((await client.getCertificateTerm('900123456-7', ' company-token ')).endsAt).toBe('2027-11-15T17:00:00.000Z');
+  expect(httpService.post).toHaveBeenCalledWith('https://api.nextpyme.plus/api/ubl2.1/certificates-listing/900123456', '',
+    expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer company-token' }) }));
+});

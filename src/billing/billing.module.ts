@@ -1,3 +1,4 @@
+import { JarvisModule } from '../integration/jarvis/jarvis.module';
 import { AdminModule } from '../admin/admin.module';
 import { AuthModule } from '../auth/auth.module';
 import { BillingPaymentsController } from './billing-payments.controller';
@@ -13,7 +14,13 @@ import {
   UnconfiguredBillingCheckoutGateway,
 } from './billing-checkout.gateway';
 @Module({
-  imports: [TypeOrmModule.forFeature([BillingOrder]), PlanModule, AdminModule, AuthModule],
+  imports: [
+    TypeOrmModule.forFeature([BillingOrder]),
+    PlanModule,
+    AdminModule,
+    AuthModule,
+    JarvisModule,
+  ],
   controllers: [BillingController, BillingPaymentsController],
   providers: [
     BillingService,

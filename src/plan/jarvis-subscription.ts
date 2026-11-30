@@ -1,5 +1,5 @@
 import type { Integration } from '../integration/entities/integration.entity';
-import { companyDueDate, trackingToday } from '../admin/company-tracking';
+import { certificateExpiration, trackingToday } from '../admin/company-tracking';
 import type { JarvisTopUp } from './jarvis-top-ups';
 import { randomUUID } from 'crypto';
 
@@ -28,9 +28,11 @@ export interface JarvisTopUpOperation {
 /** A recharge belongs to the subscription period; it never starts a new one. */
 export function jarvisSubscriptionPeriod(integration: Integration, now = new Date()) {
   const certificate = integration.jarvisCertificateTerm;
-  if (certificate) {
-    const start = new Date(certificate.startsAt);
-    const end = new Date(certificate.endsAt);
+  const expiration = certificateExpiration(certificate);
+  if (certificate && expiration) {
+    const certifiedStart = new Date(certificate.startsAt);
+    const start = Number.isFinite(certifiedStart.getTime()) ? certifiedStart : integration.subscriptionStartedAt ?? integration.createdAt;
+    const end = expiration;
     return { start, key: trackingToday(start), end, expired: now >= end, notStarted: now < start };
   }
   const renewal = integration.company?.trackingPeriodStart;
@@ -38,9 +40,7 @@ export function jarvisSubscriptionPeriod(integration: Integration, now = new Dat
     ? new Date(renewal + 'T00:00:00-05:00')
     : integration.subscriptionStartedAt ?? integration.createdAt;
   const key = trackingToday(start);
-  const dueDate = integration.plan?.commercialTerms?.billingMonths === 12 ? companyDueDate(start, 12) : null;
-  const end = dueDate ? new Date(dueDate + 'T00:00:00-05:00') : null;
-  return { start, key, end, expired: end !== null && now >= end, notStarted: false };
+  return { start, key, end: null, expired: false, notStarted: false };
 }
 
 export function jarvisDocumentLimit(integration: Integration): number | null {

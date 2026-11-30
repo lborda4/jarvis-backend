@@ -1,3 +1,5 @@
+import { JarvisModule } from '../integration/jarvis/jarvis.module';
+import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { ExecutionContext, Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -37,6 +39,12 @@ class TestAdminModule {}
 })
 class TestPlanModule {}
 
+@Module({
+  providers: [{ provide: NextPymeApiClient, useValue: { getCertificateTerm: jest.fn() } }],
+  exports: [NextPymeApiClient],
+})
+class TestJarvisModule {}
+
 @Global()
 @Module({
   providers: [{
@@ -58,6 +66,7 @@ it('initializes billing with its real admin guard and restricts payment administ
     .overrideModule(AuthModule).useModule(TestAuthModule)
     .overrideModule(AdminModule).useModule(TestAdminModule)
     .overrideModule(PlanModule).useModule(TestPlanModule)
+    .overrideModule(JarvisModule).useModule(TestJarvisModule)
     .compile();
 
   try {

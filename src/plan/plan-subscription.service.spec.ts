@@ -28,8 +28,8 @@ describe('recargas acumulativas de Jarvis', () => {
     expect(allowed.allowed).toBe(108);
   });
 
-  it('un plan anual vencido no permite envíos aunque tenga documentos sin consumir', async () => {
-    const integration = buildIntegration({ provider: IntegrationProvider.JARVIS, subscriptionStartedAt: new Date('2020-02-29T12:00:00Z') });
+  it('un certificado vencido no permite envíos aunque tenga documentos sin consumir', async () => {
+    const integration = buildIntegration({ provider: IntegrationProvider.JARVIS, subscriptionStartedAt: new Date('2020-02-29T12:00:00Z'), jarvisCertificateTerm: { startsAt: '2020-02-29T12:00:00Z', endsAt: '2021-02-28T05:00:00.000Z', checkedAt: '2020-02-29T12:00:00Z' } });
     integration.plan!.commercialTerms = { billingMonths: 12 } as never;
     const service = buildService(integration, 0);
     await expect(service.resolveAllowedQuantity({ companyId: COMPANY_ID, provider: IntegrationProvider.JARVIS, documentType: ElectronicDocumentType.SUPPORT_DOCUMENT, requestedQuantity: 1 })).rejects.toThrow('anual venció');

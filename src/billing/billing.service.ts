@@ -1,3 +1,4 @@
+import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { BILLING_BANK_TRANSFER } from './bank-transfer.config';
 import {
   BadRequestException,
@@ -5,6 +6,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
@@ -20,7 +22,7 @@ import {
   resolveJarvisTopUps,
 } from '../plan/jarvis-top-ups';
 import { subscriptionAccess } from '../plan/subscription-access';
-import { companyTrackingDueDate } from '../admin/company-tracking';
+import { certificateExpiration, companyTrackingDueDate } from '../admin/company-tracking';
 import {
   BillingOrder,
   type BillingItem,
@@ -60,7 +62,7 @@ export function billingSnapshot(
   integrations: Integration[],
 ): BillingSnapshot {
   return {
-    dueDate: companyTrackingDueDate(company),
+    dueDate: companyTrackingDueDate({ ...company, integrations }),
     integrations: integrations
       .map((item) => ({
         provider: item.provider,
@@ -117,11 +119,14 @@ function availablePlan(plan: Plan, company: Company) {
 }
 @Injectable()
 export class BillingService {
+  private readonly logger = new Logger(BillingService.name);
+  private readonly expiryLookups = new Map<string, Promise<void>>();
   constructor(
     private readonly db: DataSource,
     private readonly subscriptions: PlanSubscriptionService,
     @Inject(BILLING_CHECKOUT_GATEWAY)
     private readonly checkoutGateway: BillingCheckoutGateway,
+    private readonly nextPyme: NextPymeApiClient,
   ) {}
   private async context(
     companyId: string,
@@ -142,14 +147,85 @@ export class BillingService {
         item.provider,
       ),
     );
+    company.integrations = integrations;
     return {
       company,
       integrations,
       snapshot: billingSnapshot(company, integrations),
     };
   }
+  /** Fill only a missing expiry. A certificate lookup must never renew a plan or reset credits. */
+  private async fillMissingExpiry(
+    company: Company,
+    integration: Integration,
+  ): Promise<void> {
+    const pending = this.expiryLookups.get(company.id);
+    if (pending) return pending;
+    const work = this.readAndSaveMissingExpiry(company, integration);
+    this.expiryLookups.set(company.id, work);
+    try {
+      await work;
+    } finally {
+      if (this.expiryLookups.get(company.id) === work)
+        this.expiryLookups.delete(company.id);
+    }
+  }
+
+  private async readAndSaveMissingExpiry(
+    company: Company,
+    integration: Integration,
+  ): Promise<void> {
+    try {
+      const token =
+        company.nextPymeToken?.trim() ||
+        (
+          await this.db
+            .getRepository(Company)
+            .findOne({ where: { nit: '902086460' } })
+        )?.nextPymeToken?.trim();
+      if (!token) return;
+      const term = await this.nextPyme.getCertificateTerm(company.nit, token);
+      await this.db.transaction(async (manager) => {
+        const currentCompany = await manager.getRepository(Company).findOne({
+          where: { id: company.id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!currentCompany || currentCompany.isDemo) return;
+        const repository = manager.getRepository(Integration);
+        const current = await repository.findOne({
+          where: { id: integration.id, companyId: company.id, active: true },
+          relations: { plan: true },
+          lock: { mode: 'pessimistic_write', tables: ['integrations'] },
+        });
+        if (!current || current.provider !== IntegrationProvider.JARVIS) return;
+        current.company = currentCompany;
+        if (certificateExpiration(current.jarvisCertificateTerm)) return;
+        await repository.update(current.id, { jarvisCertificateTerm: term });
+      });
+    } catch {
+      // The provider logs a sanitized reason. Never log its certificate response or credentials.
+      this.logger.warn(
+        'No se pudo completar el vencimiento del certificado digital.',
+      );
+    }
+  }
+
   async overview(companyId: string) {
-    const { company, integrations, snapshot } = await this.context(companyId);
+    let context = await this.context(companyId);
+    if (!context.company.isDemo) {
+      const missing = context.integrations.find((item) => {
+        item.company = context.company;
+        return (
+          item.provider === IntegrationProvider.JARVIS &&
+          !certificateExpiration(item.jarvisCertificateTerm)
+        );
+      });
+      if (missing) {
+        await this.fillMissingExpiry(context.company, missing);
+        context = await this.context(companyId);
+      }
+    }
+    const { company, integrations, snapshot } = context;
     const providers = new Set(integrations.map((item) => item.provider));
     const plans = (
       await this.db.getRepository(Plan).find({ where: { active: true } })
@@ -469,12 +545,10 @@ export class BillingService {
         'Indica la referencia y una fecha de pago válida. La nota admite hasta 500 caracteres.',
       );
     return this.db.transaction(async (manager) => {
-      const company = await manager
-        .getRepository(Company)
-        .findOne({
-          where: { id: companyId },
-          lock: { mode: 'pessimistic_write' },
-        });
+      const company = await manager.getRepository(Company).findOne({
+        where: { id: companyId },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!company || company.isDemo)
         throw new ForbiddenException(
           'No puedes reportar pagos en esta empresa.',
