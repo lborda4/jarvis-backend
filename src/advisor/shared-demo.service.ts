@@ -29,7 +29,7 @@ export class SharedDemoService {
         `INSERT INTO user_companies (id, user_id, company_id)
         SELECT gen_random_uuid(),$1::uuid,$2::uuid WHERE EXISTS (SELECT 1 FROM users WHERE id=$1 AND active=true AND role='advisor')
           AND NOT EXISTS (SELECT 1 FROM user_companies WHERE user_id=$1 AND company_id=$2)
-        ON CONFLICT (user_id,company_id) DO NOTHING`,
+        ON CONFLICT DO NOTHING`,
         [userId, company.id],
       );
     });

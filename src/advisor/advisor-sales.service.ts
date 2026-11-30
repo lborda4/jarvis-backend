@@ -1,4 +1,5 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AdminService } from '../admin/admin.service';
 import { DataSource } from 'typeorm';
 import { AdvisorSale } from './advisor-sale.entity';
 import { commissionMonth } from './advisor-commission';
@@ -7,7 +8,7 @@ import { commercialActivity } from '../admin/commercial-activity';
 
 @Injectable()
 export class AdvisorSalesService {
-  constructor(private readonly db: DataSource) {}
+  constructor(private readonly db: DataSource, @Optional() private readonly admin?: AdminService) {}
   async report(monthValue?: unknown, advisorId?: string, companyId?: string) {
     const term = commissionMonth(monthValue);
     const query = this.db.getRepository(AdvisorSale).createQueryBuilder('sale')
@@ -29,6 +30,11 @@ export class AdvisorSalesService {
         advisorName: items.find(item => item.advisorId === id)!.advisorName, salesCop: sum(own, 'priceCop'), commissionCop: sum(own, 'commissionCop'), paidSales: own.length }; }) };
   }
   async registerPayment(id: string, adminUserId: string) {
+    if (this.admin) {
+      const sale = await this.db.getRepository(AdvisorSale).findOneBy({ id });
+      if (sale?.paidAt) return { message: 'Este pago ya estaba registrado. Se conservó su mes original.' };
+      if (sale?.renewalRequest) return this.admin.approveAdvisorRenewal(sale, adminUserId);
+    }
     const registered = await this.db.transaction(async manager => {
       // Always lock the company before the sale, matching subscription/top-up transactions.
       const repository = manager.getRepository(AdvisorSale);

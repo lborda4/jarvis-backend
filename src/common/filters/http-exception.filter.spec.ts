@@ -36,3 +36,14 @@ describe('errores HTTP previos al servicio de nómina', () => {
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain('private-token');
   });
 });
+
+it.each(['/advisor/companies', '/advisor/catalog', '/admin/advisors/selected/companies'])('logs the actual advisor HTTP failure without request bodies or query credentials: %s', route => {
+  const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  try {
+    const response = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const host = { switchToHttp: () => ({ getRequest: () => ({ method: 'POST', url: route + '?token=query-secret', body: { nextPymeToken: 'body-secret' } }), getResponse: () => response }) } as unknown as ArgumentsHost;
+    new HttpExceptionFilter().catch(new BadRequestException('Certificado no disponible. Bearer bearer-secret'), host);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('[advisor] HTTP 400 POST ' + route + ' message='));
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/query-secret|body-secret|bearer-secret/);
+  } finally { log.mockRestore(); }
+});

@@ -12,6 +12,7 @@ import { AdminGuard } from './guards/admin.guard';
 @UseGuards(AdminGuard)
 export class AdminAdvisorsController {
   constructor(private readonly advisors: AdvisorAccountService, private readonly portal: AdvisorPortalService, private readonly admin: AdminService) {}
+  @Get('existing-users') existingUsers() { return this.advisors.listConversionUsers(); }
   @Get('existing-user') existingUser(@Query('email') email: string) { return this.advisors.lookupExistingUser(email); }
   @Post('existing-users/:userId/convert') convertUser(@Param('userId', ParseUUIDPipe) userId: string) { return this.advisors.convertExistingUser(userId); }
   @Get('portal/catalog') catalog() { return this.portal.catalog(); }
@@ -21,6 +22,10 @@ export class AdminAdvisorsController {
   }
   @Post(':id/companies') async createClient(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser, @Body() input: CreateAdminCompanyRequestDto) {
     return this.portal.create(await this.portal.profile(id), user, input);
+  }
+  @Post(':id/companies/:companyId/renewal') async reportRenewal(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Body() input: { expectedDueDate?: string | null; expectedJarvisCycleId?: string | null; planIds?: string[] }) {
+    return this.admin.requestAdvisorRenewal(companyId, (await this.portal.profile(id)).id, input);
   }
   @Get() list() { return this.advisors.list(); }
   @Post() create(@Body() input: AdvisorInput) { return this.advisors.create(input); }

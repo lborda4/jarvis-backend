@@ -36,3 +36,21 @@ it('rejects unconfigured prices/classes and Bold before creating a company', asy
   await expect(f.service.createCompany({ ...f.input, integrations: [IntegrationProvider.BOLD] }, 'advisor-user', f.advisor)).rejects.toThrow('Siigo o Jarvis');
   expect(f.companyRepo.save).not.toHaveBeenCalled();
 });
+
+it('creates an advisor Jarvis company with document and payroll top-ups without a token or digital certificate', async () => {
+  const f = setup();
+  Object.assign(f.plan, { provider: IntegrationProvider.JARVIS, documentLimit: 50,
+    commercialTerms: { priceCop: 230000, billingMonths: 12, employeeLimit: 2, modules: ['BILLING', 'PAYROLL'] } });
+  const nextPyme = { getCertificateTerm: jest.fn().mockRejectedValue(new Error('Certificate unavailable')), configureProductionEnvironment: jest.fn(), assignDocumentPackage: jest.fn() };
+  Object.assign(f.service, { nextPymeApiClient: nextPyme });
+  const result = await f.service.createCompany({ ...f.input, integrations: [IntegrationProvider.JARVIS], jarvisPlanId: 'plan',
+    jarvisTopUpCodes: ['documents_25', 'payroll_1'] }, 'advisor-user', f.advisor);
+  expect(result.company).toMatchObject({ advisorId: 'advisor', commercial: 'Laura', nextPymeToken: null, billingMonths: 12 });
+  expect(result.company.integrations[0]).toMatchObject({ jarvisCertificateTerm: null, pendingInitialDocuments: 51,
+    commercialTopUps: [expect.objectContaining({ code: 'documents_25' }), expect.objectContaining({ code: 'payroll_1' })] });
+  expect(f.links.save).not.toHaveBeenCalled();
+  expect(nextPyme.getCertificateTerm).not.toHaveBeenCalled();
+  expect(nextPyme.configureProductionEnvironment).not.toHaveBeenCalled();
+  expect(nextPyme.assignDocumentPackage).not.toHaveBeenCalled();
+  expect(f.sale()).toMatchObject({ advisorId: 'advisor', companyId: 'company' });
+});

@@ -67,7 +67,7 @@ it('shows created and paid clients without changing ownership or attributing unp
   const report = { pending: [{ companyId: 'pending-topup' }], paid: [], totalCommissionCop: 0 };
   const db = { getRepository: entity => entity === Advisor ? advisors : companies };
   const sales = { report: jest.fn(async () => report) };
-  const controller = new AdvisorController(db as never, {} as never, sales as never, {} as never);
+  const controller = new AdvisorController(db as never, { advisorCompanySummary: async company => ({ id: company.id }) } as never, sales as never, {} as never);
   const result = await controller.dashboard({ userId: 'advisor-user', role: UserRole.ADVISOR } as never, '2026-11');
   expect(result.clients.map(client => client.paymentStatus)).toEqual(['PENDING', 'PAID', 'PENDING']);
   expect(companies.find).toHaveBeenCalledWith(expect.objectContaining({ where: { advisorId: 'advisor-id' } }));

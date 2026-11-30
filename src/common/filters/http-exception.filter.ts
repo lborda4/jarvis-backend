@@ -53,6 +53,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
         const detail = JSON.stringify(message).replace(/Bearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
         this.logger.error(`[payroll] HTTP ${status} ${request.method} ${request.url.split('?')[0]} message=${detail}`);
       }
+      const route = request.url.split('?')[0];
+      if (/^\/advisor(?:\/|$)/.test(route) || /^\/admin\/advisors\/[^/]+\/companies$/.test(route)) {
+        const detail = JSON.stringify(message).replace(/Bearer\s+[^\s"\\]+/gi, 'Bearer [REDACTED]');
+        this.logger.error(`[advisor] HTTP ${status} ${request.method} ${route} message=${detail}`);
+      }
       const res = exception.getResponse();
       if (typeof res === 'object' && res !== null && 'error' in res) {
         body.error = String((res as Record<string, unknown>).error);

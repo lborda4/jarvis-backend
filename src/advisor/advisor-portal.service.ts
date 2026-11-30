@@ -21,15 +21,22 @@ export class AdvisorPortalService {
     return advisor;
   }
   async catalog() {
-    const [plans, cities] = await Promise.all([this.admin.listPlans(), this.admin.listCities()]);
-    return { plans: plans.items.filter(item => item.provider === 'SIIGO' || item.provider === 'JARVIS'), cities: cities.items,
+    const [plans, cityResult] = await Promise.all([
+      this.admin.listPlans(),
+      this.admin.listCities().then(cities => ({ cities, warnings: [] as string[] })).catch(() => ({
+        cities: { items: [] },
+        warnings: ['No se pudieron cargar las ciudades. Puedes crear la empresa sin ciudad y completarla después. Usa Actualizar para reintentar.'],
+      })),
+    ]);
+    const { cities, warnings } = cityResult;
+    return { plans: plans.items.filter(item => item.provider === 'SIIGO' || item.provider === 'JARVIS'), cities: cities.items, warnings,
       topUps: this.admin.listJarvisTopUps().items, commissionRates: COMMISSION_RATES, renewalCommissionRates: RENEWAL_COMMISSION_RATES, topUpCommissionBasis: TOP_UP_COMMISSION_BASIS };
   }
   async dashboard(advisor: Advisor, month?: string) {
     const clients = await this.db.getRepository(Company).find({ where: { advisorId: advisor.id }, relations: { integrations: { plan: true } }, order: { createdAt: 'DESC' } });
     const commissions = await this.sales.report(month, advisor.id);
     return { advisor: { id: advisor.id, name: advisor.user.name }, clients: await Promise.all(clients.map(async company => ({ id: company.id, name: company.name, nit: company.nit,
-      createdAt: company.createdAt.toISOString(), clientStatus: await clientLifecycleStatus(company, this.db),
+      tracking: await this.admin.advisorCompanySummary(company), createdAt: company.createdAt.toISOString(), clientStatus: await clientLifecycleStatus(company, this.db),
       paymentStatus: commissions.pending.some(sale => sale.companyId === company.id) ? 'PENDING' : company.commercialActivity?.some(item => item.kind === 'PAYMENT') ? 'PAID' : 'PENDING', plans: company.integrations.filter(item => item.active && item.plan).map(item => ({ name: item.plan!.name, provider: item.provider })) }))),
       commissions };
   }

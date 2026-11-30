@@ -1,3 +1,4 @@
+import { BillingModule } from './billing/billing.module';
 import './polyfills/crypto-global';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -23,6 +24,7 @@ import { ProductsModule } from './products/products.module';
 @Module({
   imports: [
     AppConfigModule,
+    BillingModule,
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService<AppConfiguration, true>) =>

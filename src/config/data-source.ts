@@ -1,3 +1,4 @@
+import { BillingOrder } from '../billing/billing-order.entity';
 import { JarvisRadianEvent } from '../integration/jarvis/entities/jarvis-radian-event.entity';
 import { JarvisPaymentMethod } from '../integration/jarvis/entities/jarvis-payment-method.entity';
 import { BoldWebhookEvent } from '../bold/entities/bold-webhook-event.entity';
@@ -42,6 +43,7 @@ export default new DataSource({
   url: databaseUrl,
   ssl: { rejectUnauthorized: false },
   entities: [
+      BillingOrder,
     Advisor,
     AdvisorSale,
     JarvisRadianEvent,

@@ -206,3 +206,25 @@ it('does not create a profile for a missing user id', async () => {
   await expect(f.service.convertExistingUser('missing')).rejects.toThrow('Usuario no encontrado');
   expect(f.advisors).toHaveLength(0);
 });
+
+it('lists only active convertible accounts and never exposes credentials or invitation data', async () => {
+  const f = setup();
+  f.users.push(
+    { id: 'eligible', name: 'Sofia', email: 'sofia@example.com', role: UserRole.USER, active: true, password: 'secret' } as User,
+    { id: 'inactive', role: UserRole.USER, active: false } as User,
+    { id: 'admin', role: UserRole.ADMIN, active: true } as User,
+    { id: 'commercial', role: UserRole.ADVISOR, active: true } as User,
+  );
+  f.advisors.push({ id: 'advisor', userId: 'commercial', registeredAt: new Date(), invitationHash: 'private' } as Advisor);
+  const result = await f.service.listConversionUsers();
+  expect(result.items).toEqual([{ id: 'eligible', name: 'Sofia', email: 'sofia@example.com', role: UserRole.USER, active: true, advisorId: null, canConvert: true, reason: null }]);
+  expect(f.userRepo.find).toHaveBeenCalledWith(expect.objectContaining({ select: { id: true, name: true, email: true, role: true, active: true } }));
+  expect(f.advisorRepo.find).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(result)).not.toMatch(/password|secret|invitation/);
+});
+
+it('returns an empty candidate list without fetching advisors when there are no active users', async () => {
+  const f = setup();
+  await expect(f.service.listConversionUsers()).resolves.toEqual({ items: [] });
+  expect(f.advisorRepo.find).not.toHaveBeenCalled();
+});

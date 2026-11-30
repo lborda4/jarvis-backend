@@ -397,13 +397,18 @@ export class NextPymeApiClient {
     const token = this.requireToken(companyToken);
     const nit = String(companyNit ?? '').trim().split('-')[0];
     if (!/^\d{5,15}$/.test(nit)) throw new BadGatewayException('El NIT de la empresa no es válido para consultar su certificado digital.');
+    let responseStatus: number | undefined;
     try {
       const response = await firstValueFrom(this.httpService.post<unknown>(`${this.getBaseUrl()}/certificates-listing/${nit}`, '', {
         headers: this.buildAuthHeaders(token), timeout: 20000, validateStatus: () => true,
       }));
+      responseStatus = response.status;
       if (response.status < 200 || response.status >= 300) throw new Error('Certificate lookup rejected');
       return parseJarvisCertificateTerm(response.data);
     } catch (error) {
+      const reason = responseStatus === undefined ? 'network-error' : responseStatus < 200 || responseStatus >= 300 ? 'http-error' : 'invalid-certificate';
+      // Never log the response: certificates-listing can include P12 passwords.
+      this.logger.warn(`[certificate] nit=${nit} status=${responseStatus ?? 'none'} reason=${reason}`);
       if (error instanceof BadGatewayException) throw error;
       throw new BadGatewayException('No se pudo consultar la vigencia del certificado digital en NextPyme. No se asignó el plan. Intenta nuevamente.');
     }

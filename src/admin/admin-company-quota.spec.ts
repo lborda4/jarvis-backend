@@ -37,20 +37,26 @@ function setup(documentLimit: number | null = 20) {
 }
 
 describe('Cupo inicial Jarvis y reserva NextPyme', () => {
-  it('consulta una sola vez al asignar el plan inicial y guarda la vigencia en Jarvis', async () => {
+  it('crea el plan inicial sin consultar el certificado y comienza un período comercial local', async () => {
     const { service, request, nextPyme } = setup(50);
+    const before = Date.now();
     const result = await service.createCompany(request, 'admin');
-    expect(nextPyme.getCertificateTerm).toHaveBeenCalledTimes(1);
-    expect(nextPyme.getCertificateTerm).toHaveBeenCalledWith('9001234567', 'company-token');
-    expect(result.company.integrations[0].jarvisCertificateTerm).toMatchObject({ startsAt: '2026-01-01T05:00:00.000Z', endsAt: '2027-01-01T05:00:00.000Z' });
-    expect(result.company.integrations[0].subscriptionStartedAt).toBe('2026-01-01T05:00:00.000Z');
+    const integration = result.company.integrations[0];
+    expect(nextPyme.getCertificateTerm).not.toHaveBeenCalled();
+    expect(integration.jarvisCertificateTerm).toBeNull();
+    expect(new Date(integration.subscriptionStartedAt!).getTime()).toBeGreaterThanOrEqual(before);
+    expect(integration.jarvisDocumentCycle?.id).toBeTruthy();
   });
 
-  it('no crea ni asigna documentos cuando no puede consultar el certificado', async () => {
+  it('crea sin token ni certificado aunque la consulta externa no esté disponible', async () => {
     const { service, request, nextPyme, companies } = setup();
-    nextPyme.getCertificateTerm.mockRejectedValueOnce(new BadGatewayException('Certificado no disponible'));
-    await expect(service.createCompany(request, 'admin')).rejects.toThrow('Certificado no disponible');
-    expect(companies.save).not.toHaveBeenCalled();
+    companies.findByNit.mockResolvedValue(null);
+    nextPyme.getCertificateTerm.mockRejectedValue(new BadGatewayException('Certificado no disponible'));
+    const result = await service.createCompany({ ...request, nextPymeToken: undefined }, 'admin');
+    expect(result.company.id).toBe('company-1');
+    expect(companies.save).toHaveBeenCalled();
+    expect(nextPyme.getCertificateTerm).not.toHaveBeenCalled();
+    expect(nextPyme.configureProductionEnvironment).not.toHaveBeenCalled();
     expect(nextPyme.assignDocumentPackage).not.toHaveBeenCalled();
   });
   it('aplica la recarga inicial en ambos cupos y solo agrega la reserva una vez', async () => {
@@ -81,9 +87,8 @@ describe('Cupo inicial Jarvis y reserva NextPyme', () => {
     expect(result.company.nextPymeToken).toBeNull();
     expect(result.company.integrations[0].plan?.documentLimit).toBe(20);
     expect(result.nextPymePackage).toEqual({ status: 'PENDING', message: expect.stringContaining('recarga') });
-    expect(companies.findByNit).toHaveBeenCalledTimes(2);
-    expect(nextPyme.getCertificateTerm).toHaveBeenCalledTimes(1);
-    expect(nextPyme.getCertificateTerm).toHaveBeenCalledWith('9001234567', 'jarvis-token');
+    expect(companies.findByNit).toHaveBeenCalledTimes(1);
+    expect(nextPyme.getCertificateTerm).not.toHaveBeenCalled();
     expect(nextPyme.configureProductionEnvironment).not.toHaveBeenCalled();
     expect(nextPyme.assignDocumentPackage).not.toHaveBeenCalled();
   });

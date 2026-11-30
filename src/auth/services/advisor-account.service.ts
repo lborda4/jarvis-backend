@@ -41,12 +41,30 @@ export class AdvisorAccountService {
     const clients = await this.db.getRepository(Company).find({ where: { advisorId: id }, select: { id: true, name: true, nit: true }, order: { name: 'ASC' } });
     return this.dto(advisor, clients);
   }
-  private conversionReason(user: Pick<User, 'role' | 'active'>, advisor: Advisor | null): string | null {
+  private conversionReason(user: Pick<User, 'role' | 'active'>, advisor: Pick<Advisor, 'registeredAt'> | null): string | null {
     if (user.role === UserRole.ADMIN) return 'Las cuentas de administrador no se pueden convertir a comercial.';
     if (!user.active) return 'Esta cuenta está inactiva. Debe completar o recuperar su acceso antes de convertirla.';
     if (user.role !== UserRole.USER && user.role !== UserRole.ADVISOR) return 'El rol de esta cuenta no permite la conversión.';
     if (user.role === UserRole.ADVISOR && advisor?.registeredAt) return 'El usuario ya es comercial.';
     return null;
+  }
+  async listConversionUsers() {
+    const users = await this.db.getRepository(User).find({
+      where: { active: true, role: In([UserRole.USER, UserRole.ADVISOR]) },
+      select: { id: true, name: true, email: true, role: true, active: true },
+      order: { name: 'ASC', email: 'ASC', id: 'ASC' },
+    });
+    const advisors = users.length ? await this.db.getRepository(Advisor).find({
+      where: { userId: In(users.map(user => user.id)) },
+      select: { id: true, userId: true, registeredAt: true },
+    }) : [];
+    const byUser = new Map(advisors.map(advisor => [advisor.userId, advisor]));
+    return { items: users.flatMap(user => {
+      const advisor = byUser.get(user.id) ?? null;
+      if (this.conversionReason(user, advisor)) return [];
+      return [{ id: user.id, name: user.name, email: user.email, role: user.role, active: user.active,
+        advisorId: advisor?.id ?? null, canConvert: true, reason: null }];
+    }) };
   }
   async lookupExistingUser(rawEmail: unknown) {
     const email = registrationEmail(rawEmail);

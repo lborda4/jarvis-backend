@@ -53,6 +53,10 @@ export class AdvisorController {
   @Get('commissions') async commissions(@CurrentUser() user: AuthenticatedUser, @Query('month') month?: string) {
     return this.sales.report(month, (await this.profile(user)).id);
   }
+  @Post('companies/:companyId/renewal') async reportRenewal(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Body() input: { expectedDueDate?: string | null; expectedJarvisCycleId?: string | null; planIds?: string[] }) {
+    return this.admin.requestAdvisorRenewal(companyId, (await this.profile(user)).id, input);
+  }
   @Post('companies') async create(@CurrentUser() user: AuthenticatedUser, @Body() input: CreateAdminCompanyRequestDto) {
     const advisor = await this.profile(user);
     return this.portal.create(advisor, user, input);

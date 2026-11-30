@@ -1,4 +1,5 @@
 import { of, throwError } from 'rxjs';
+import { Logger } from '@nestjs/common';
 import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { parseJarvisCertificateTerm } from './jarvis-certificate-term';
 
@@ -34,4 +35,22 @@ it('usa POST con cuerpo vacío al NIT consultado y devuelve solo las fechas', as
   await expect(client.getCertificateTerm('902086460', 'company-token')).rejects.toThrow('No se pudo consultar');
   http.post.mockReturnValueOnce(of({ status: 401, data: response() }));
   await expect(client.getCertificateTerm('902086460', 'company-token')).rejects.toThrow('No se pudo consultar');
+});
+
+it('logs certificate failure status and stage without tokens, response bodies or P12 secrets', async () => {
+  const log = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  try {
+    const http = { post: jest.fn() };
+    const config = { get: jest.fn((key: string) => key === 'nextPyme.baseUrl' ? 'https://example.test/api/ubl2.1' : undefined) };
+    const client = new NextPymeApiClient(http as never, config as never);
+    for (const [status, reason] of [[401, 'http-error'], [404, 'http-error'], [200, 'invalid-certificate']] as const) {
+      http.post.mockReturnValueOnce(of({ status, data: { success: true, certificates: [], password: 'p12-secret' } }));
+      await expect(client.getCertificateTerm('902086460', 'private-token')).rejects.toThrow();
+      expect(log).toHaveBeenLastCalledWith('[certificate] nit=902086460 status=' + status + ' reason=' + reason);
+    }
+    http.post.mockReturnValueOnce(throwError(() => new Error('private-network-response')));
+    await expect(client.getCertificateTerm('902086460', 'private-token')).rejects.toThrow();
+    expect(log).toHaveBeenLastCalledWith('[certificate] nit=902086460 status=none reason=network-error');
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/p12-secret|private-token|private-network-response/);
+  } finally { log.mockRestore(); }
 });

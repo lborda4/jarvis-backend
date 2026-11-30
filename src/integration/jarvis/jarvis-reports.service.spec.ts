@@ -877,14 +877,14 @@ it('exporta una sola hoja con los comprobantes filtrados, totales y datos de la 
   const sheet = workbook.getWorksheet('Impuestos detallados')!;
   expect(sheet.getCell('A2').value).toBe('Informe impuestos detallados');
   expect(sheet.getCell('A3').value).toBe('Empresa SAS');
-  expect(sheet.getCell('A4').value).toBe('900123456');
+  expect(sheet.getCell('A4').value).toBe('NIT 900123456');
   expect(sheet.getCell('A6').value).toContain('Impuesto: IVA');
   const columns = sheet.getRow(8).values as string[];
   const invoiceNumberColumn = columns.indexOf('Número de comprobante');
   const ivaColumn = columns.indexOf('IVA');
   expect(sheet.getRow(9).getCell(ivaColumn).value).toBe(19);
-  expect(sheet.getRow(10).getCell(invoiceNumberColumn).value).toBe('FV1');
-  expect(sheet.getRow(10).getCell(ivaColumn).value).toBe(19);
+  expect(sheet.getRow(9).getCell(invoiceNumberColumn).value).toBe('FV1');
+  expect(sheet.getRow(11).getCell(ivaColumn).value).toBe(19);
   expect(sheet.getCell('A11').value).not.toBe('FV2');
 }, 30000);
 
@@ -898,11 +898,11 @@ it('exporta todos los registros fiscales, preserva monedas y no altera el númer
   await workbook.xlsx.load(exported.buffer as never);
   const sheet = workbook.worksheets[0];
   expect(workbook.worksheets).toHaveLength(1);
-  expect(sheet.getCell('A9').value).toBe('Total · USD');
-  expect(sheet.getCell('A10').value).toBe('Total · COP');
+  expect(sheet.getCell('A35').value).toBe('Total · USD');
+  expect(sheet.getCell('A36').value).toBe('Total · COP');
   const numberColumn = (sheet.getRow(8).values as string[]).indexOf('Número de comprobante');
-  expect(sheet.getRow(11).getCell(numberColumn).value).toBe('FV0');
-  expect(sheet.getRow(35).getCell(numberColumn).value).toBe('FV24');
+  expect(sheet.getRow(9).getCell(numberColumn).value).toBe('FV0');
+  expect(sheet.getRow(33).getCell(numberColumn).value).toBe('FV24');
   expect(source.query).toHaveBeenCalledWith('SELECT name, nit FROM companies WHERE id=$1', ['company-a']);
 });
 
@@ -916,7 +916,7 @@ it('indica las limitaciones fiscales en la misma hoja cuando no hay desglose', a
   sheet.eachRow(row => { if (typeof row.getCell(1).value === 'string') values.push(String(row.getCell(1).value)); });
   expect(values.some(value => value.includes('no conservan desglose suficiente'))).toBe(true);
   const columns = sheet.getRow(8).values as string[];
-  expect(sheet.getRow(10).getCell(columns.indexOf('IVA')).value).toBeNull();
+  expect(sheet.getRow(9).getCell(columns.indexOf('IVA')).value).toBeNull();
 });
 
 it('genera una hoja válida aun cuando no existen resultados', async () => {
@@ -926,7 +926,7 @@ it('genera una hoja válida aun cuando no existen resultados', async () => {
   await workbook.xlsx.load(exported.buffer as never);
   expect(workbook.worksheets).toHaveLength(1);
   expect(workbook.worksheets[0].getCell('A8').value).toBe('Fecha de emisión');
-  expect(workbook.worksheets[0].getCell('A9').value).toBeNull();
+  expect(workbook.worksheets[0].getCell('A9').value).toBe('No hay comprobantes para los filtros seleccionados.');
 });
 
 it('rechaza el exceso de filas en vez de crear hojas adicionales o truncar datos', () => {

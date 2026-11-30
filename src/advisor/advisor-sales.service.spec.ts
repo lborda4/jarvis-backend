@@ -33,5 +33,5 @@ it('excludes pending sales from monthly totals and scopes the report to the auth
   expect(f.query.where).toHaveBeenCalledWith(expect.stringContaining('sale.paid_at >= :start'), expect.objectContaining({ start: '2026-11-01T00:00:00-05:00', end: '2026-12-01T00:00:00-05:00' }));
   expect(f.query.andWhere).toHaveBeenCalledWith('sale.advisor_id = :advisorId', { advisorId: 'advisor' });
   f.sale.paidAt = new Date('2026-11-21T15:00:00Z'); result = await f.service.report('2026-11', 'advisor');
-  expect(result.totalCommissionCop).toBe(13990); expect(result.totalSalesCop).toBe(139900); expect(result.summary[0].paidSales).toBe(1);
+  expect(result.pending).toHaveLength(0); expect(result.paid).toHaveLength(1); expect(result.totalCommissionCop).toBe(13990); expect(result.totalSalesCop).toBe(139900); expect(result.summary[0].paidSales).toBe(1);
 });

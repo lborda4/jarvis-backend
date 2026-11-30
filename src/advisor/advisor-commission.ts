@@ -4,7 +4,7 @@ import type { EntityManager } from 'typeorm';
 import type { Plan } from '../plan/entities/plan.entity';
 import type { Company } from '../company/entities/company.entity';
 import type { JarvisTopUp } from '../plan/jarvis-top-ups';
-import { AdvisorSale, type CommissionClass } from './advisor-sale.entity';
+import { AdvisorSale, type AdvisorRenewalRequest, type CommissionClass } from './advisor-sale.entity';
 import { TOP_UP_COMMISSION_BASIS, TOP_UP_CLASSES } from './commission-catalog';
 
 export const COMMISSION_RATES: Record<CommissionClass, number> = { BASIC: 10, PLUS: 15, PRO: 20 };
@@ -35,7 +35,7 @@ export function advisorSaleItems(plan: Plan, topUpSelection: JarvisTopUp[] = [],
   ];
 }
 export async function recordAdvisorSale(manager: EntityManager, company: Company, plan: Plan, source: string,
-  options: { topUps?: JarvisTopUp[]; plan?: boolean; paidBy?: string; activation?: AdvisorSale['activation']; renewal?: boolean } = {}) {
+  options: { topUps?: JarvisTopUp[]; plan?: boolean; paidBy?: string; activation?: AdvisorSale['activation']; renewal?: boolean; renewalRequest?: AdvisorRenewalRequest } = {}) {
   if (!company.advisorId || (options.plan === false && !options.topUps?.length)) return;
   const items = advisorSaleItems(plan, options.topUps, options.plan !== false, options.renewal);
   for (const item of items) {
@@ -47,7 +47,10 @@ export async function recordAdvisorSale(manager: EntityManager, company: Company
       productCode: item.code, productName: item.name, priceCop: item.priceCop.toFixed(2),
       commissionClass: item.commissionClass, commissionRate: item.commissionRate.toFixed(2), commissionStage: item.commissionStage, commissionCop: commissionCop(item.priceCop, item.commissionRate),
       paidAt: options.paidBy ? new Date() : null, paidBy: options.paidBy ?? null,
+      renewalRequest: options.renewalRequest ?? null,
     }).orIgnore().execute();
+    if (options.paidBy && options.renewal) await repository.createQueryBuilder().update().set({ paidAt: new Date(), paidBy: options.paidBy })
+      .where('source_key = :sourceKey AND paid_at IS NULL', { sourceKey }).execute();
   }
 }
 export function commissionMonth(value: unknown, now = new Date()) {

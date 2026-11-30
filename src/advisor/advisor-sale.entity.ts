@@ -2,6 +2,13 @@ import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGenerat
 import { Advisor } from '../auth/entities/advisor.entity';
 import { Company } from '../company/entities/company.entity';
 
+export interface AdvisorRenewalRequest {
+  expectedDueDate: string | null;
+  expectedJarvisCycleId: string | null;
+  billingMonths: number;
+  planId: string;
+  plans?: { provider: string; planId: string; previousPlanId: string }[];
+}
 export type CommissionClass = 'BASIC' | 'PLUS' | 'PRO';
 @Entity('advisor_sales')
 export class AdvisorSale {
@@ -25,6 +32,7 @@ export class AdvisorSale {
   @Column({ name: 'commission_stage', length: 10, default: 'INITIAL' }) commissionStage: 'INITIAL' | 'RENEWAL';
   @Column({ name: 'commission_cop', type: 'numeric', precision: 14, scale: 2 }) commissionCop: string;
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt: Date;
+  @Column({ name: 'renewal_request', type: 'jsonb', nullable: true }) renewalRequest: AdvisorRenewalRequest | null;
   @Column({ name: 'paid_at', type: 'timestamptz', nullable: true }) paidAt: Date | null;
   @Column({ name: 'paid_by', type: 'uuid', nullable: true }) paidBy: string | null;
 }

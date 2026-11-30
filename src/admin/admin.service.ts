@@ -2,9 +2,10 @@ import { clientLifecycleStatus } from './client-lifecycle';
 import { withBillingOperation } from '../integration/jarvis/helpers/jarvis-billing-operation';
 import { commercialActivity } from './commercial-activity';
 import { advisorSaleItems, recordAdvisorSale, planSaleTerms } from '../advisor/advisor-commission';
+import { AdvisorSale } from '../advisor/advisor-sale.entity';
 import { Advisor } from '../auth/entities/advisor.entity';
 import { applyJarvisTopUp, type ApplyJarvisTopUpRequest } from './apply-jarvis-top-up';
-import { jarvisSubscriptionPeriod } from '../plan/jarvis-subscription';
+import { jarvisSubscriptionPeriod, startJarvisDocumentCycle } from '../plan/jarvis-subscription';
 import { assignJarvisCertificateTerm, type JarvisCertificateTerm } from '../plan/jarvis-certificate-term';
 import { UpdateAdminPlanRequestDto } from './dto/admin-plan.dto';
 import { billingMonthsFromCycle, companyTrackingDueDate, normalizeCompanyTracking, trackingToday } from './company-tracking';
@@ -21,7 +22,7 @@ import {
   NotFoundException,
   forwardRef,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull } from 'typeorm';
 import { UserCompany } from '../auth/entities/user-company.entity';
 import { UserRole } from '../auth/enums/user-role.enum';
 import { Company } from '../company/entities/company.entity';
@@ -161,8 +162,12 @@ export class AdminService {
   }
 
   async listCities(companyId?: string): Promise<ListAdminCitiesResponseDto> {
+    // Before a new company exists, use the configured issuer for this public catalog.
+    // Explicit company requests keep using their own token.
+    const catalogCompanyId = companyId?.trim() || (await this.companiesRepository.findByNit('902086460'))?.id;
+    if (!catalogCompanyId) throw new BadRequestException('Configura la empresa emisora para consultar las ciudades.');
     const municipalities =
-      await this.nextPymeMasterCatalogService.getMunicipalities(companyId);
+      await this.nextPymeMasterCatalogService.getMunicipalities(catalogCompanyId);
 
     return {
       items: municipalities
@@ -326,24 +331,85 @@ export class AdminService {
     return { items: listJarvisTopUps() };
   }
 
-  async updateCompanyTracking(companyId: string, request: UpdateCompanyTrackingDto, paidBy?: string) {
+  async advisorCompanySummary(company: Company) {
+    const summary = await this.mapCompanyWithDocumentQuotas(company);
+    return { ...summary, nextPymeToken: null, technicalKey: null, inviteCode: '', idSoftware: null };
+  }
+
+  async requestAdvisorRenewal(companyId: string, advisorId: string, input: { expectedDueDate?: string | null; expectedJarvisCycleId?: string | null; planIds?: string[] }) {
+    await this.dataSource.transaction(async manager => {
+      const company = await manager.getRepository(Company).findOne({ where: { id: companyId, advisorId }, lock: { mode: 'pessimistic_write' } });
+      if (!company) throw new NotFoundException('Cliente no encontrado en la cartera del asesor.');
+      const dueDate = companyTrackingDueDate(company);
+      if (input?.expectedDueDate === undefined || input.expectedDueDate !== dueDate)
+        throw new ConflictException('El vencimiento cambió. Actualiza los clientes antes de reportar la renovación.');
+      const integrations = await manager.getRepository(Integration).find({ where: { companyId, active: true }, relations: { plan: true } });
+      const jarvis = integrations.find(item => item.provider === IntegrationProvider.JARVIS);
+      if (input.expectedJarvisCycleId !== (jarvis?.jarvisDocumentCycle?.id ?? null))
+        throw new ConflictException('El período cambió. Actualiza los clientes antes de reportar la renovación.');
+      const current = integrations.filter(item => item.plan && [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(item.provider));
+      if (!current.length) throw new BadRequestException('El cliente no tiene un plan para renovar.');
+      if (input.planIds !== undefined && (!Array.isArray(input.planIds) || input.planIds.length !== current.length ||
+          input.planIds.some(id => typeof id !== 'string') || new Set(input.planIds).size !== current.length))
+        throw new BadRequestException('Selecciona un plan por cada integración del cliente.');
+      const selected = input.planIds ? await Promise.all(input.planIds.map(id => manager.getRepository(Plan).findOne({ where: { id, active: true } }))) : current.map(item => item.plan);
+      if (selected.some(plan => !plan) || current.some(item => selected.filter(plan => plan?.provider === item.provider).length !== 1))
+        throw new BadRequestException('Selecciona planes activos de las integraciones del cliente.');
+      const plans = selected as Plan[];
+      for (const plan of plans) {
+        planSaleTerms(plan);
+        if (plan.provider === IntegrationProvider.JARVIS && !plan.commercialTerms) throw new BadRequestException('Selecciona un plan Jarvis del portafolio.');
+      }
+      const selection = plans.map(plan => ({ provider: plan.provider, planId: plan.id, previousPlanId: current.find(item => item.provider === plan.provider)!.plan!.id }));
+      const pending = await manager.getRepository(AdvisorSale).find({ where: { companyId, commissionStage: 'RENEWAL', paidAt: IsNull() } });
+      const existing = pending.filter(sale => sale.renewalRequest?.expectedDueDate === dueDate);
+      if (existing.length) {
+        const ids = existing.map(sale => sale.renewalRequest!.planId).sort();
+        if (JSON.stringify(ids) !== JSON.stringify(plans.map(plan => plan.id).sort())) throw new ConflictException('Ya hay una renovación pendiente con otros planes. Espera la autorización de administración.');
+        return;
+      }
+      const months = plans.find(plan => plan.provider === IntegrationProvider.JARVIS)?.commercialTerms?.billingMonths ?? company.billingMonths ?? billingMonthsFromCycle(company.billingCycle) ?? 12;
+      for (const plan of plans) await recordAdvisorSale(manager, company, plan, `renewal-${dueDate}-${plan.provider}`, {
+        renewal: true, renewalRequest: { expectedDueDate: dueDate, expectedJarvisCycleId: jarvis?.jarvisDocumentCycle?.id ?? null,
+          billingMonths: months, planId: plan.id, plans: selection },
+      });
+    });
+    return { message: 'Renovación reportada. El pago y la comisión quedan pendientes de autorización por administración.' };
+  }
+
+  async approveAdvisorRenewal(sale: AdvisorSale, paidBy: string) {
+    if (!sale.renewalRequest) throw new BadRequestException('Esta venta no es una solicitud de renovación.');
+    await this.updateCompanyTracking(sale.companyId, { ...sale.renewalRequest, paymentReceived: true }, paidBy, sale);
+    return { message: 'Renovación autorizada. La comisión se incluyó en el mes actual.' };
+  }
+
+  async updateCompanyTracking(companyId: string, request: UpdateCompanyTrackingDto, paidBy?: string, renewalApproval?: AdvisorSale) {
     let tracking = normalizeCompanyTracking(request?.commercial, request?.billingCycle, request?.billingMonths);
     if (request.paymentReceived !== undefined && typeof request.paymentReceived !== 'boolean') throw new BadRequestException('Indica si se recibió el pago.');
-    let jarvisRenewal: { integration: Integration; term: JarvisCertificateTerm } | null = null;
+    const selection = renewalApproval?.renewalRequest?.plans;
+    const selectedPlans: Plan[] = [];
+    for (const item of selection ?? []) {
+      const plan = await this.dataSource.getRepository(Plan).findOne({ where: { id: item.planId, active: true } });
+      if (!plan || plan.provider !== item.provider) throw new ConflictException('El plan reportado ya no está disponible.');
+      selectedPlans.push(plan);
+    }
+    let jarvisRenewal: { integration: Integration; previousPlanId: string; term: JarvisCertificateTerm | null } | null = null;
     if (request.paymentReceived) {
       const before = await this.companiesRepository.findById(companyId);
       if (!before) throw new NotFoundException('Empresa no encontrada.');
+      if (before.advisorId && !renewalApproval) throw new BadRequestException('El comercial debe reportar la renovación. Autoriza la venta pendiente con «Ya pagó».');
       if (request.expectedDueDate === undefined || request.expectedDueDate !== companyTrackingDueDate(before))
         throw new ConflictException('El vencimiento cambió. Actualiza el seguimiento antes de registrar otro pago.');
       const integration = await this.integrationsRepository.findByCompanyAndProviderWithPlan(companyId, IntegrationProvider.JARVIS);
       if (integration?.plan) {
         if (request.expectedJarvisCycleId !== undefined && request.expectedJarvisCycleId !== (integration.jarvisDocumentCycle?.id ?? null))
           throw new ConflictException('El plan cambió. Actualiza el seguimiento antes de registrar el pago.');
-        const term = await this.readJarvisCertificateTerm(before.nit, before.nextPymeToken);
-        if (new Date() < new Date(term.startsAt) || new Date() >= new Date(term.endsAt))
+        const term = before.nextPymeToken ? await this.readJarvisCertificateTerm(before.nit, before.nextPymeToken) : null;
+        if (term && (new Date() < new Date(term.startsAt) || new Date() >= new Date(term.endsAt)))
           throw new BadRequestException('Renueva el certificado digital para habilitar el nuevo período del plan Jarvis.');
-        jarvisRenewal = { integration, term };
-        if (integration.plan.commercialTerms) tracking = normalizeCompanyTracking(request?.commercial, 'ANNUAL', integration.plan.commercialTerms.billingMonths);
+        const plan = selectedPlans.find(item => item.provider === IntegrationProvider.JARVIS) ?? integration.plan;
+        jarvisRenewal = { integration: { ...integration, plan, planId: plan.id }, previousPlanId: integration.plan.id, term };
+        if (plan.commercialTerms) tracking = normalizeCompanyTracking(request?.commercial, 'ANNUAL', plan.commercialTerms.billingMonths);
       }
     }
     const company = await this.dataSource.transaction(async manager => {
@@ -351,6 +417,25 @@ export class AdminService {
       const company = await repository.findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
       if (!company) throw new NotFoundException('Empresa no encontrada.');
       if (request.paymentReceived) {
+        if (renewalApproval) {
+          const pending = await manager.getRepository(AdvisorSale).findOne({ where: { id: renewalApproval.id }, lock: { mode: 'pessimistic_write' } });
+          if (!pending || pending.paidAt || pending.advisorId !== company.advisorId || !pending.renewalRequest)
+            throw new ConflictException('La solicitud cambió. Actualiza las comisiones antes de autorizarla.');
+          const currentPlans = await manager.getRepository(Integration).find({ where: { companyId, active: true }, relations: { plan: true } });
+          const expected = selection ?? currentPlans.filter(item => item.plan && [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(item.provider)).map(item => ({ provider: item.provider, planId: item.plan!.id, previousPlanId: item.plan!.id }));
+          if (expected.some(plan => !currentPlans.some(item => item.plan?.id === plan.previousPlanId && item.provider === plan.provider)) ||
+              currentPlans.filter(item => item.plan && [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(item.provider)).length !== expected.length)
+            throw new ConflictException('El plan cambió. Revisa la solicitud antes de autorizarla.');
+          for (const plan of selectedPlans) {
+            const integration = currentPlans.find(item => item.provider === plan.provider)!;
+            if (integration.provider === IntegrationProvider.SIIGO) {
+              integration.plan = plan; integration.planId = plan.id;
+              integration.includedDocumentTypes = plan.includedDocumentTypes;
+              await manager.getRepository(Integration).save(integration);
+            }
+            if (plan.provider === IntegrationProvider.JARVIS && plan.commercialTerms) company.jarvisModules = validateJarvisModules(plan.commercialTerms.modules);
+          }
+        }
         const currentDueDate = companyTrackingDueDate(company);
         if (request.expectedDueDate === undefined || request.expectedDueDate !== currentDueDate) throw new ConflictException('El vencimiento cambió. Actualiza el seguimiento antes de registrar otro pago.');
         const now = new Date();
@@ -363,9 +448,17 @@ export class AdminService {
         const integrations = manager.getRepository(Integration);
         if (jarvisRenewal) {
           const integration = await integrations.findOne({ where: { companyId, provider: IntegrationProvider.JARVIS, active: true }, lock: { mode: 'pessimistic_write' } });
-          if (!integration || integration.planId !== jarvisRenewal.integration.planId || integration.jarvisDocumentCycle?.id !== jarvisRenewal.integration.jarvisDocumentCycle?.id)
+          if (!integration || integration.planId !== jarvisRenewal.previousPlanId || integration.jarvisDocumentCycle?.id !== jarvisRenewal.integration.jarvisDocumentCycle?.id)
             throw new ConflictException('El plan cambió. Actualiza el seguimiento antes de registrar el pago.');
-          assignJarvisCertificateTerm(integration, jarvisRenewal.term);
+          integration.plan = jarvisRenewal.integration.plan;
+          integration.planId = jarvisRenewal.integration.planId;
+          integration.includedDocumentTypes = integration.plan!.includedDocumentTypes;
+          if (jarvisRenewal.term) assignJarvisCertificateTerm(integration, jarvisRenewal.term);
+          else {
+            integration.subscriptionStartedAt = new Date(company.trackingPeriodStart + 'T00:00:00-05:00');
+            integration.jarvisCertificateTerm = null;
+            startJarvisDocumentCycle(integration);
+          }
           integration.subscriptionStatus = SubscriptionStatus.ACTIVE;
           integration.commercialTopUps = [];
           const limit = jarvisRenewal.integration.plan!.documentLimit;
@@ -375,9 +468,16 @@ export class AdminService {
         await integrations.update({ companyId, active: true, provider: IntegrationProvider.SIIGO }, { subscriptionStatus: SubscriptionStatus.ACTIVE });
         if (company.advisorId) {
           if (!paidBy) throw new BadRequestException('No se pudo identificar quién registra el pago.');
-          const paidPlans = await integrations.find({ where: { companyId, active: true }, relations: { plan: true } });
-          for (const item of paidPlans) if (item.plan && (item.provider === IntegrationProvider.SIIGO || item.provider === IntegrationProvider.JARVIS))
-            await recordAdvisorSale(manager, company, item.plan, `renewal-${request.expectedDueDate}-${item.provider}`, { paidBy, renewal: true });
+          if (renewalApproval) {
+            const sales = manager.getRepository(AdvisorSale);
+            const pending = (await sales.find({ where: { companyId, advisorId: company.advisorId, commissionStage: 'RENEWAL', paidAt: IsNull() } }))
+              .filter(sale => sale.renewalRequest?.expectedDueDate === request.expectedDueDate);
+            const expected = selection ?? pending.map(sale => ({ provider: sale.provider, planId: sale.renewalRequest!.planId }));
+            if (pending.length !== expected.length || expected.some(plan => !pending.some(sale => sale.provider === plan.provider && sale.renewalRequest?.planId === plan.planId)))
+              throw new ConflictException('La solicitud cambió. Actualiza las ventas pendientes.');
+            const paidAt = new Date();
+            for (const sale of pending) { sale.paidAt = paidAt; sale.paidBy = paidBy; await sales.save(sale); }
+          }
         }
       }
       const assignedCommercial = company.commercial;
@@ -386,7 +486,7 @@ export class AdminService {
       await repository.save(company);
       return company;
     });
-    if (jarvisRenewal) await this.assignJarvisPlanPackage(companyId);
+    if (jarvisRenewal && jarvisRenewal.term) await this.assignJarvisPlanPackage(companyId);
     const updated = (await this.companiesRepository.findAllWithIntegrations()).find(item => item.id === companyId);
     return { company: await this.mapCompanyWithDocumentQuotas(updated ?? company) };
   }
@@ -524,9 +624,8 @@ export class AdminService {
     }
 
     const nextPymeToken = request?.nextPymeToken?.trim() || null;
-    const certificateTerm = jarvisPlan ? await this.readJarvisCertificateTerm(nit, nextPymeToken) : null;
-    if (commercialTopUps.length && certificateTerm && (new Date() < new Date(certificateTerm.startsAt) || new Date() >= new Date(certificateTerm.endsAt)))
-      throw new BadRequestException('La suscripción debe estar vigente según el certificado digital para aplicar la recarga inicial.');
+    // Registration must work before the company has a token or digital certificate.
+    // Start the commercial period locally; certificate setup belongs to the later integration flow.
     if (nextPymeToken) {
       await this.nextPymeApiClient.configureProductionEnvironment(nextPymeToken);
     }
@@ -594,7 +693,8 @@ export class AdminService {
             integration.pendingInitialDocuments = !nextPymeToken && jarvisPlan.documentLimit != null ? jarvisPlan.documentLimit + 1 : 0;
             integration.includedDocumentTypes = requestedDocumentTypes;
             integration.subscriptionStatus = SubscriptionStatus.ACTIVE;
-            assignJarvisCertificateTerm(integration, certificateTerm!);
+            integration.subscriptionStartedAt = new Date();
+            startJarvisDocumentCycle(integration);
             const applied = commercialTopUps.filter(item => item.kind !== 'DOCUMENTS' || Boolean(nextPymeToken));
             if (applied.length) integration.topUpOperations = [{
               id: `initial-${createdCompany.id}`, status: 'APPLIED', topUps: applied,
