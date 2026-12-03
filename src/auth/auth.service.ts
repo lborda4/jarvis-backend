@@ -1,3 +1,4 @@
+import { canAccessSharedDemo } from './helpers/shared-demo-access.helper';
 import { INTEGRATION_POLICIES } from './constants/integration-policies';
 import { assertRegistrationPolicy } from './helpers/registration-policy.helper';
 import { RegistrationInvitationService } from './services/registration-invitation.service';
@@ -247,7 +248,7 @@ export class AuthService {
         companyId,
       );
 
-    if (!userCompany?.company || (userCompany.company.isDemo && user.role !== UserRole.ADVISOR)) {
+    if (!userCompany?.company || (userCompany.company.isDemo && !canAccessSharedDemo(user.role))) {
       throw new UnauthorizedException({
         message: AUTH_ERROR_MESSAGE.COMPANY_NOT_LINKED,
         code: AUTH_ERROR_CODE.COMPANY_NOT_LINKED,
@@ -313,7 +314,7 @@ export class AuthService {
         companyId,
       );
 
-    if (!userCompany?.company || (userCompany.company.isDemo && user.role !== UserRole.ADVISOR)) {
+    if (!userCompany?.company || (userCompany.company.isDemo && !canAccessSharedDemo(user.role))) {
       throw new UnauthorizedException(
         'La empresa activa del token no está asociada al usuario.',
       );
@@ -351,7 +352,7 @@ export class AuthService {
         companyId,
       );
 
-    if (!userCompany?.company || (userCompany.company.isDemo && user.role !== UserRole.ADVISOR)) {
+    if (!userCompany?.company || (userCompany.company.isDemo && !canAccessSharedDemo(user.role))) {
       throw new UnauthorizedException(
         'La empresa activa no está asociada al usuario.',
       );
@@ -402,11 +403,13 @@ export class AuthService {
   }
 
   private async listCompaniesForUser(userId: string, role?: UserRole): Promise<Company[]> {
-    const links = await this.userCompaniesRepository.findAllByUserId(userId);
+    const links = role === UserRole.ADMIN
+      ? await this.userCompaniesRepository.findAllByUserId(userId, true)
+      : await this.userCompaniesRepository.findAllByUserId(userId);
 
     return links
       .map((link) => link.company)
-      .filter((company): company is Company => Boolean(company) && (!company!.isDemo || role === UserRole.ADVISOR));
+      .filter((company): company is Company => Boolean(company) && (!company!.isDemo || canAccessSharedDemo(role)));
   }
 
   private async resolveActiveCompanyForUser(

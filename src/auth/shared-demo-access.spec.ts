@@ -119,3 +119,17 @@ it('revokes demo access on switch, refresh, me and authenticated requests when t
     f.real.id,
   ]);
 });
+
+it('allows administrators to list, switch, refresh and authenticate in the shared demo', async () => {
+  const f = setup();
+  f.user.role = UserRole.ADMIN;
+  const session = await f.service.switchCompany(f.identity, { companyId: f.demo.id });
+  expect(session.user.company).toMatchObject({ id: f.demo.id, isDemo: true });
+  expect(session.companies.map(company => company.id)).toContain(f.demo.id);
+  expect(f.links.findAllByUserId).toHaveBeenCalledWith(f.user.id, true);
+  expect((await f.service.getMe(f.identity)).user.company?.id).toBe(f.demo.id);
+  await expect(f.service.refresh({ refreshToken: 'token' })).resolves.toMatchObject({ accessToken: 'signed' });
+  const resolver = new AuthenticatedUserResolverService(f.users as never, f.links as never);
+  await expect(resolver.resolve({ sub: f.user.id, email: f.user.email, type: 'access', companyId: f.demo.id }))
+    .resolves.toMatchObject({ companyId: f.demo.id });
+});

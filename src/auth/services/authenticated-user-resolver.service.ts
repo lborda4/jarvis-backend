@@ -1,3 +1,4 @@
+import { canAccessSharedDemo } from '../helpers/shared-demo-access.helper';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { UsersRepository } from '../repositories/users.repository';
 import { UserCompaniesRepository } from '../repositories/user-companies.repository';
@@ -71,7 +72,7 @@ export class AuthenticatedUserResolverService {
     resolveActiveCompanyId(requestedCompanyId, userCompany.user.role,
       'El token no contiene una empresa activa válida.');
 
-    if (!userCompany.company || (userCompany.company.isDemo && userCompany.user.role !== UserRole.ADVISOR)) {
+    if (!userCompany.company || (userCompany.company.isDemo && !canAccessSharedDemo(userCompany.user.role))) {
       throw new UnauthorizedException(
         'La empresa activa del token no está asociada al usuario.',
       );

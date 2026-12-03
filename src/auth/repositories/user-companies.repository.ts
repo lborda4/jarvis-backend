@@ -1,3 +1,4 @@
+import { SHARED_DEMO_COMPANY_ID } from '../../advisor/shared-demo.constants';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -18,7 +19,18 @@ export class UserCompaniesRepository {
     });
   }
 
-  findAllByUserId(userId: string): Promise<UserCompany[]> {
+  async findAllByUserId(userId: string, includeAdminDemo = false): Promise<UserCompany[]> {
+    if (includeAdminDemo) await this.repository.manager.transaction(async manager => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`shared-demo-access:${userId}`]);
+      await manager.query(
+      `INSERT INTO user_companies (id, user_id, company_id)
+       SELECT gen_random_uuid(), u.id, c.id FROM users u CROSS JOIN companies c
+       WHERE u.id=$1 AND u.active=true AND u.role='admin'
+         AND c.id=$2 AND c.is_demo=true
+         AND NOT EXISTS (SELECT 1 FROM user_companies WHERE user_id=u.id AND company_id=c.id)
+       ON CONFLICT DO NOTHING`, [userId, SHARED_DEMO_COMPANY_ID],
+      );
+    });
     return this.repository.find({
       where: { userId },
       relations: { company: true },
