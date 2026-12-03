@@ -99,6 +99,10 @@ export class AuthService {
     return this.buildAuthResponse(user, null);
   }
 
+  async accountantInvitations(currentUser: AuthenticatedUser) {
+    return this.registrationInvitations.accountantInvitations(currentUser.userId, currentUser.companyId);
+  }
+
   async inviteAccountant(currentUser: AuthenticatedUser, email: unknown) {
     return this.registrationInvitations.inviteAccountant(currentUser.userId, currentUser.companyId, email);
   }

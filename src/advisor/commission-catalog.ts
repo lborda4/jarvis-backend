@@ -1,6 +1,6 @@
 import type { CommissionClass } from './advisor-sale.entity';
 
-// Modelo_costos_punto_equilibrio_JENIUS_actualizado.xlsx, Productos A6:E30.
+// JARVIS Calculadora de comisiones.xlsx, Comisiones D9:F33.
 export const TOP_UP_COMMISSION_BASIS: 'PLAN' | 'PRODUCT' | 'PENDING' = 'PRODUCT';
 export const TOP_UP_CLASSES: Partial<Record<string, CommissionClass>> = {
   ...Object.fromEntries([10, 25, 50, 100].map(units => [`documents_${units}`, 'PLUS' as const])),

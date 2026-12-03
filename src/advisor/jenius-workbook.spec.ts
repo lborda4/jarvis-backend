@@ -19,7 +19,7 @@ it('matches first-sale and renewal rates, including the workbook commercial inco
   }
   const total = jeniusWorkbook.example.rows.reduce((sum, item) => sum + Number(commissionCop(item.priceCop, COMMISSION_RATES[canonical(item.class)])) * item.quantity, 0);
   expect(total).toBe(jeniusWorkbook.example.expectedCommissionCop);
-  expect(total).toBe(1951550);
+  expect(total).toBe(1454200);
 });
 it('seeds the existing Jarvis products without changing subscription terms or sale history', async () => {
   const runner = { query: jest.fn().mockResolvedValue([]) };

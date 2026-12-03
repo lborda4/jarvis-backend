@@ -50,7 +50,7 @@ function setup(
     commitNumber: jest.fn(),
   };
   const history = { lastIssuedNumber: jest.fn().mockResolvedValue(0), record: jest.fn().mockResolvedValue(undefined) };
-  const invoicePdf = { renderGraphicBase64: jest.fn().mockResolvedValue(''), recordEmailDelivery: jest.fn() };
+  const invoicePdf = { sendEmail: jest.fn().mockResolvedValue({ success: true }), renderGraphicBase64: jest.fn().mockResolvedValue(''), recordEmailDelivery: jest.fn() };
   const plans = {
     assertCanCreateDocuments: jest.fn().mockResolvedValue(undefined),
     withJarvisQuotaLock: jest.fn((_companyId: string, work: () => Promise<unknown>) => work()),
@@ -78,6 +78,31 @@ function setup(
 }
 
 describe('JarvisInvoiceSendService token de la empresa', () => {
+  it.each([true, false])('respects initial attachment choice %s without losing the saved annex', async include => {
+    const { service, request, history, dataSource, invoicePdf, client } = setup();
+    const attachment = { name: 'anexo.pdf', mimeType: 'application/pdf', size: 8, dataBase64: 'JVBERi0xLjQ=' };
+    dataSource.query.mockResolvedValue([{ attachment }]);
+    history.record.mockResolvedValue('history-id' as never);
+    await service.createAndSendInvoice({ ...request, attachmentDraftId: '11111111-1111-4111-8111-111111111111', includeAttachmentInEmail: include }, 'company-1');
+    expect(history.record.mock.calls[0][0].sourceRequest.attachment).toEqual(attachment);
+    if (include) {
+      expect(invoicePdf.sendEmail).toHaveBeenCalledWith('company-1', 'history-id', expect.objectContaining({ includeAttachment: true }));
+      expect(client.sendDocumentEmail).not.toHaveBeenCalled();
+    } else {
+      expect(invoicePdf.sendEmail).not.toHaveBeenCalled();
+      expect(client.sendDocumentEmail).toHaveBeenCalledTimes(1);
+    }
+  });
+  it('reports an email failure after creation without emitting another invoice', async () => {
+    const { service, request, history, dataSource, invoicePdf, client } = setup();
+    dataSource.query.mockResolvedValue([{ attachment: { name: 'anexo.pdf', dataBase64: 'JVBERi0=' } }]);
+    history.record.mockResolvedValue('history-id' as never);
+    invoicePdf.sendEmail.mockRejectedValue(new Error('Email failed'));
+    const result = await service.createAndSendInvoice({ ...request, attachmentDraftId: '11111111-1111-4111-8111-111111111111', includeAttachmentInEmail: true }, 'company-1');
+    expect(result).toMatchObject({ success: true, emailWarning: expect.stringContaining('No vuelvas a crear') });
+    expect(client.createInvoice).toHaveBeenCalledTimes(1);
+    expect(client.sendDocumentEmail).not.toHaveBeenCalled();
+  });
   it.each([
     ['OC', '00123'], [' OC- ', ' 00123 '], ['OC', '-00123'], ['OC--', '--00123'], ['OC- -', '- -00123'], ['OC-BOG', '00123'],
   ])('envía y guarda la misma orden normalizada con prefijo %s y consecutivo %s', async (prefix, consecutive) => {

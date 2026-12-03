@@ -5,7 +5,7 @@ const combo = { provider: 'JARVIS', documentLimit: 50, commercialTerms: { module
 
 it('incluye las seis recargas de documentos y las catorce de empleados con los precios del Excel', () => {
   const items = listJarvisTopUps();
-  expect(items.filter(item => item.kind === 'DOCUMENTS').map(item => [item.units, item.priceCop])).toEqual([[10,25000],[25,45000],[50,80000],[100,149900],[250,300000],[500,480000]]);
+  expect(items.filter(item => item.kind === 'DOCUMENTS').map(item => [item.units, item.priceCop])).toEqual([[10,25000],[25,45000],[50,80000],[100,150000],[250,300000],[500,480000]]);
   expect(items.filter(item => item.kind === 'PAYROLL_EMPLOYEES').map(item => [item.units, item.priceCop])).toEqual([[1,20000],[2,38000],[3,55000],[4,72000],[5,88000],[6,104000],[7,119000],[8,134000],[9,148000],[10,162000],[11,175000],[15,225000],[20,290000],[30,405000]]);
   items[0].priceCop = 1;
   expect(listJarvisTopUps()[0].priceCop).toBe(25000);
@@ -13,7 +13,7 @@ it('incluye las seis recargas de documentos y las catorce de empleados con los p
 
 it('resuelve los precios en el servidor y mantiene recargas separadas del plan anual', () => {
   expect(resolveJarvisTopUps(combo, ['documents_100', 'payroll_5'])).toEqual([
-    expect.objectContaining({ units: 100, priceCop: 149900, kind: 'DOCUMENTS' }),
+    expect.objectContaining({ units: 100, priceCop: 150000, kind: 'DOCUMENTS' }),
     expect.objectContaining({ units: 5, priceCop: 88000, kind: 'PAYROLL_EMPLOYEES' }),
   ]);
   expect(resolveJarvisTopUps(combo, [])).toEqual([]);
@@ -38,7 +38,7 @@ it('suma varias recargas del mismo tipo y conserva precio y comision de cada pro
   const items = resolveJarvisTopUps(combo, ['documents_100', 'documents_50', 'documents_25', 'payroll_1', 'payroll_2']);
   expect(items.filter(item => item.kind === 'DOCUMENTS').reduce((sum, item) => sum + item.units, 0)).toBe(175);
   expect(items.filter(item => item.kind === 'PAYROLL_EMPLOYEES').reduce((sum, item) => sum + item.units, 0)).toBe(3);
-  expect(items.find(item => item.code === 'documents_100')).toMatchObject({ priceCop: 149900, commissionClass: 'PLUS' });
+  expect(items.find(item => item.code === 'documents_100')).toMatchObject({ priceCop: 150000, commissionClass: 'PLUS' });
   expect(() => resolveJarvisTopUps(combo, Array(21).fill('documents_10'))).toThrow();
 });
 

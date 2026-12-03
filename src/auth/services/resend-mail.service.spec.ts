@@ -119,3 +119,20 @@ it('envía el desprendible únicamente a su destinatario con el PDF y clave de r
     expect(options.headers['Idempotency-Key']).toBe('payslip-request');
   } finally { global.fetch = originalFetch; }
 });
+
+
+describe('document email annex delivery', () => {
+  it('sends the confirmed annex in the same message as the PDF/XML and preserves CC', async () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, text: jest.fn().mockResolvedValue('') });
+    global.fetch = fetchMock as typeof fetch;
+    try {
+      const service = new ResendMailService(configWith({ 'passwordResetMail.apiKey': API_KEY, 'passwordResetMail.from': 'Jarvis <no-reply@jarviscol.com>' }));
+      const attachments = [{ filename: 'FV1.pdf', content: 'JVBERi0=' }, { filename: 'FV1.xml', content: 'PHhtbD4=' }, { filename: 'orden.png', content: 'iVBORw==' }];
+      await expect(service.sendDocumentWithAttachments([RECIPIENT, 'cc@example.com'], { subject: 'Factura FV1', html: '<p>Factura</p>', text: 'Factura' }, attachments, 'document-request-1')).resolves.toBe(true);
+      const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(payload).toMatchObject({ to: [RECIPIENT], cc: ['cc@example.com'], attachments });
+      expect(fetchMock.mock.calls[0][1].headers['Idempotency-Key']).toBe('document-request-1');
+    } finally { global.fetch = originalFetch; }
+  });
+});

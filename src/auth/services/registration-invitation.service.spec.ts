@@ -54,7 +54,7 @@ it.each([IntegrationProvider.JARVIS, IntegrationProvider.SIIGO])('invita al cont
   expect(company.registrationEmail).toBe('owner@example.com');
   expect(company.responsible.name).toBe('Persona a cargo');
   expect(companies.save).not.toHaveBeenCalled();
-  expect(query.mock.calls[0]).toEqual([expect.stringContaining('AND email=$2 AND used_at IS NULL'), ['company', 'accountant@example.com']]);
+  expect(query.mock.calls.find(([sql]) => sql.startsWith('UPDATE company_registration_invitations'))).toEqual([expect.stringContaining('AND email=$2 AND used_at IS NULL'), ['company', 'accountant@example.com']]);
   expect(mail.sendWelcome).toHaveBeenCalledWith('accountant@example.com', 'Empresa', expect.stringContaining('/registro?token='));
 });
 it('rechaza invitar desde una empresa ajena o sin empresa activa', async () => {
@@ -119,4 +119,48 @@ it('simulates demo invitations without creating registration tokens or sending r
   const f=setup();
   await expect(f.service.send(SHARED_DEMO_COMPANY_ID,'demo@example.test','advisor')).resolves.toMatchObject({status:'SENT'});
   expect(f.db.transaction).not.toHaveBeenCalled();expect(f.mail.sendWelcome).not.toHaveBeenCalled();
+});
+
+function limitedAccountants() {
+  const f=accountantSetup(); const recipients=new Map<string,Set<string>>();
+  f.query.mockImplementation(async (sql:string,args:any[]=[])=>{
+    const emails=recipients.get(args[0]) ?? new Set<string>();
+    if(sql.startsWith('SELECT email FROM company_accountant_invite_recipients'))return [...emails].map(email=>({email}));
+    if(sql.startsWith('INSERT INTO company_accountant_invite_recipients')){emails.add(args[1]);recipients.set(args[0],emails);}
+    return [];
+  });
+  return {...f,recipients};
+}
+it('permite dos correos distintos, bloquea el tercero y permite reenviar sin consumir otro cupo',async()=>{
+  const f=limitedAccountants();
+  await f.service.inviteAccountant('owner','company','ONE@example.com');
+  await f.service.inviteAccountant('owner','company','two@example.com');
+  await expect(f.service.inviteAccountant('owner','company','three@example.com')).rejects.toThrow('dos correos distintos');
+  expect(f.mail.sendWelcome).toHaveBeenCalledTimes(2);
+  await expect(f.service.inviteAccountant('owner','company','one@example.com')).resolves.toMatchObject({status:'SENT'});
+  expect(f.mail.sendWelcome).toHaveBeenCalledTimes(3);
+  expect(await f.service.accountantInvitations('owner','company')).toEqual({limit:2,remaining:0,emails:['one@example.com','two@example.com']});
+  expect(f.companies.findOne).toHaveBeenCalledWith(expect.objectContaining({lock:{mode:'pessimistic_write'}}));
+});
+it('serializa invitaciones simultáneas de una empresa antes de reservar destinatarios',async()=>{
+  const f=limitedAccountants();let tail=Promise.resolve();
+  f.db.transaction.mockImplementation(work=>{const next=tail.then(()=>work(f.db as never));tail=next.catch(()=>{});return next;});
+  const results=await Promise.allSettled(['a','b','c'].map(email=>f.service.inviteAccountant('owner','company',email+'@example.com')));
+  expect(results.filter(result=>result.status==='fulfilled')).toHaveLength(2);
+  expect(f.mail.sendWelcome).toHaveBeenCalledTimes(2);
+  expect(f.recipients.get('company')?.size).toBe(2);
+});
+it('no revela los invitados de otra empresa y mantiene el cupo aislado por empresa',async()=>{
+  const f=limitedAccountants();
+  await expect(f.service.accountantInvitations('intruder','company')).rejects.toThrow('No tienes acceso');
+  expect(f.query).not.toHaveBeenCalled();
+  f.recipients.set('other',new Set(['a@example.com','b@example.com']));
+  expect(await f.service.accountantInvitations('owner','company')).toEqual({limit:2,remaining:2,emails:[]});
+});
+it('la demo aplica el límite sin generar enlaces de registro ni enviar correos reales',async()=>{
+  const f=limitedAccountants();
+  for(const email of ['one','two'])await f.service.inviteAccountant('owner',SHARED_DEMO_COMPANY_ID,email+'@example.com');
+  await expect(f.service.inviteAccountant('owner',SHARED_DEMO_COMPANY_ID,'third@example.com')).rejects.toThrow('dos correos distintos');
+  expect(f.mail.sendWelcome).not.toHaveBeenCalled();
+  expect(f.query.mock.calls.some(([sql])=>sql.startsWith('INSERT INTO company_registration_invitations'))).toBe(false);
 });

@@ -44,6 +44,11 @@ import type { AuthenticatedUser } from './interfaces/jwt-payload.interface';
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
+  @Get('company/accountant-invitations')
+  accountantInvitations(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.accountantInvitations(user);
+  }
+
   @Post('company/invite-accountant')
   @ApiOperation({ summary: 'Invitar al contador a la empresa activa con un enlace de bienvenida' })
   inviteAccountant(@CurrentUser() user: AuthenticatedUser, @Body() request: { email?: unknown }) {

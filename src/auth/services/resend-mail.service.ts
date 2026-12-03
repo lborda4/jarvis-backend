@@ -37,7 +37,11 @@ export class ResendMailService {
     return this.send(recipient, template, { attachment, requestKey });
   }
 
-  private async send(recipient: string, template: { subject: string; html: string; text: string }, options?: { attachment: { filename: string; content: string }; requestKey: string }): Promise<boolean> {
+  async sendDocumentWithAttachments(recipients: string[], template: { subject: string; html: string; text: string }, attachments: Array<{ filename: string; content: string }>, requestKey: string): Promise<boolean> {
+    return this.send(recipients[0], template, { attachments, cc: recipients.slice(1), requestKey });
+  }
+
+  private async send(recipient: string, template: { subject: string; html: string; text: string }, options?: { attachment?: { filename: string; content: string }; attachments?: Array<{ filename: string; content: string }>; cc?: string[]; requestKey: string }): Promise<boolean> {
     const apiKey = this.configService.get('passwordResetMail.apiKey', {
       infer: true,
     });
@@ -58,13 +62,14 @@ export class ResendMailService {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
-          ...(options ? { 'Idempotency-Key': options.requestKey, 'User-Agent': 'Jarvis/payroll' } : {}),
+          ...(options ? { 'Idempotency-Key': options.requestKey, 'User-Agent': options.attachments ? 'Jarvis/documents' : 'Jarvis/payroll' } : {}),
         },
         body: JSON.stringify({
           from,
           to: [recipient],
           ...template,
-          ...(options ? { attachments: [options.attachment] } : {}),
+          ...(options ? { attachments: options.attachments ?? [options.attachment] } : {}),
+          ...(options?.cc?.length ? { cc: options.cc } : {}),
         }),
         signal: AbortSignal.timeout(10_000),
       });

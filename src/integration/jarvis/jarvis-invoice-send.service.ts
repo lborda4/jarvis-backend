@@ -165,8 +165,10 @@ export class JarvisInvoiceSendService {
     const documentType = normalizeJarvisDocumentType(
       request.customerDocumentType,
     );
+    if (request.includeAttachmentInEmail !== undefined && typeof request.includeAttachmentInEmail !== 'boolean') throw new BadRequestException('La opción de envío del adjunto no es válida.');
     const attachment = await loadDraftAttachment(this.dataSource, companyId, kind, request.attachmentDraftId);
 
+    if (request.includeAttachmentInEmail && !attachment) throw new BadRequestException('Adjunta el archivo antes de elegir enviarlo por correo.');
     const jarvisIntegration =
       await this.integrationsRepository.findByCompanyAndProvider(
         companyId,
@@ -769,7 +771,16 @@ export class JarvisInvoiceSendService {
             `[companyId=${companyId}] ${documentLabel} enviado a NextPyme (id=${createdId}, consecutive=${createdConsecutive}, number=${createdNumber}, cufe=${createdCufe ?? 'n/a'})`,
           );
 
-          await this.sendIssuedDocumentEmail({
+          let emailWarning: string | undefined;
+          try {
+          if (request.includeAttachmentInEmail === true && attachment) {
+            if (!historyId) throw new Error('No se pudo guardar el historial para enviar el anexo.');
+            await this.invoicePdf.sendEmail(companyId, historyId, {
+              recipientEmail: tercero.email || undefined,
+              additionalEmails: [...(tercero.copyEmails ?? []), ...(credentials.email ? [credentials.email] : [])],
+              includeAttachment: true,
+            });
+          } else await this.sendIssuedDocumentEmail({
             emailData: {
               issuerName: credentials.business_name || company.name,
               issuerNit: company.nit,
@@ -791,10 +802,14 @@ export class JarvisInvoiceSendService {
             documentKind: kind,
             purchaseOrder: order ?? undefined,
           });
+          } catch {
+            emailWarning = 'El documento fue creado correctamente, pero no se pudo enviar el correo con el adjunto. Puedes reintentar desde Visualizar → Enviar correo. No vuelvas a crear el documento.';
+          }
 
           return {
             success: true,
             noteDocumentCredit,
+            ...(emailWarning ? { emailWarning } : {}),
             invoice: {
               historyId,
               id: createdId,

@@ -13,9 +13,9 @@ export interface JarvisTopUp {
   priceCop: number;
 }
 
-/** Updated JENIUS cost model, Productos E7:E27. One-time prices, separate from the annual plan. */
+/** JARVIS Calculadora de comisiones.xlsx, Comisiones C10:C28. One-time prices, separate from the annual plan. */
 const CATALOG: readonly JarvisTopUp[] = [
-  ...([[10, 25000], [25, 45000], [50, 80000], [100, 149900], [250, 300000], [500, 480000]] as const)
+  ...([[10, 25000], [25, 45000], [50, 80000], [100, 150000], [250, 300000], [500, 480000]] as const)
     .map(([units, priceCop]) => ({ code: `documents_${units}`, name: `Recarga ${units} documentos`, kind: 'DOCUMENTS' as const, units, priceCop })),
   ...([[1, 20000], [2, 38000], [3, 55000], [4, 72000], [5, 88000], [6, 104000], [7, 119000], [8, 134000], [9, 148000], [10, 162000], [11, 175000], [15, 225000], [20, 290000], [30, 405000]] as const)
     .map(([units, priceCop]) => ({ code: `payroll_${units}`, name: `Recarga ${units} ${units === 1 ? 'empleado' : 'empleados'}`, kind: 'PAYROLL_EMPLOYEES' as const, units, priceCop })),

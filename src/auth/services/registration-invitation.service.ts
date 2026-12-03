@@ -25,11 +25,21 @@ export class RegistrationInvitationService {
     return this.sendInvitation(companyId, emailValue, actor, true);
   }
 
-  async inviteAccountant(actor: string, companyId: string | null | undefined, emailValue: unknown): Promise<WelcomeDelivery> {
+  private async requireAccountantAccess(actor: string, companyId: string | null | undefined): Promise<string> {
     if (!companyId) throw new ForbiddenException('Selecciona una empresa para invitar al contador.');
+    if (!await this.db.getRepository(UserCompany).findOne({ where: { userId: actor, companyId } })) throw new ForbiddenException('No tienes acceso a esta empresa.');
+    return companyId;
+  }
+
+  async accountantInvitations(actor: string, companyId: string | null | undefined) {
+    const id = await this.requireAccountantAccess(actor, companyId);
+    const rows: Array<{ email: string }> = await this.db.query('SELECT email FROM company_accountant_invite_recipients WHERE company_id=$1 ORDER BY created_at,email', [id]);
+    return { limit: 2, emails: rows.map(row => row.email), remaining: Math.max(0, 2 - rows.length) };
+  }
+
+  async inviteAccountant(actor: string, companyId: string | null | undefined, emailValue: unknown): Promise<WelcomeDelivery> {
+    companyId = await this.requireAccountantAccess(actor, companyId);
     const links = this.db.getRepository(UserCompany);
-    if (!await links.findOne({ where: { userId: actor, companyId } }))
-      throw new ForbiddenException('No tienes acceso a esta empresa.');
     const integration = await this.db.getRepository(Integration).findOne({ where: [
       { companyId, active: true, provider: IntegrationProvider.SIIGO },
       { companyId, active: true, provider: IntegrationProvider.JARVIS },
@@ -44,7 +54,7 @@ export class RegistrationInvitationService {
 
   private async sendInvitation(companyId: string, emailValue: unknown, actor: string, primary: boolean): Promise<WelcomeDelivery> {
     const email = registrationEmail(emailValue);
-    if (companyId === SHARED_DEMO_COMPANY_ID) return { status: 'SENT', message: 'Invitación simulada. No se envió ningún correo desde la empresa demo.' };
+    if (companyId === SHARED_DEMO_COMPANY_ID && primary) return { status: 'SENT', message: 'Invitación simulada. No se envió ningún correo desde la empresa demo.' };
     const origin = resolveAppPublicOrigin(this.config.get('passwordResetMail.appPublicUrl', { infer: true }));
     if (!origin) return { status: 'FAILED', message: 'La empresa está creada, pero falta APP_PUBLIC_URL en el servidor para enviar la bienvenida.' };
     try {
@@ -53,6 +63,13 @@ export class RegistrationInvitationService {
         const repository = manager.getRepository(Company);
         const company = await repository.findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
         if (!company) throw new BadRequestException('Empresa no encontrada.');
+        if (!primary) {
+          const recipients: Array<{ email: string }> = await manager.query('SELECT email FROM company_accountant_invite_recipients WHERE company_id=$1', [companyId]);
+          if (!recipients.some(row => row.email === email) && recipients.length >= 2) throw new BadRequestException('Solo puedes invitar a dos correos distintos por empresa. Puedes reenviar la invitación a los correos ya invitados.');
+          await manager.query('INSERT INTO company_accountant_invite_recipients (company_id,email) VALUES ($1,$2) ON CONFLICT DO NOTHING', [companyId, email]);
+          if (companyId === SHARED_DEMO_COMPANY_ID) return company;
+        }
+
         if (primary && company.registrationEmail && company.registrationEmail !== email) {
           await manager.query('UPDATE company_registration_invitations SET used_at=now() WHERE company_id=$1 AND email=$2 AND used_at IS NULL', [companyId, company.registrationEmail]);
         }
@@ -64,10 +81,12 @@ export class RegistrationInvitationService {
         }
         return company;
       });
+      if (companyId === SHARED_DEMO_COMPANY_ID) return { status: 'SENT', message: 'Invitación simulada. No se envió ningún correo desde la empresa demo.' };
       const sent = await this.mail.sendWelcome(email, company.name, `${origin}/registro?token=${encodeURIComponent(token)}`);
       return sent ? { status: 'SENT', message: 'Correo de bienvenida enviado. El enlace es válido durante 72 horas.' }
         : { status: 'FAILED', message: 'La empresa está creada, pero no se pudo enviar el correo. Revisa Resend y vuelve a enviar la bienvenida.' };
-    } catch {
+    } catch (error) {
+      if (!primary && error instanceof BadRequestException) throw error;
       this.logger.warn('No se pudo preparar o enviar el correo de bienvenida.');
       return { status: 'FAILED', message: 'La empresa está creada, pero no se pudo enviar la bienvenida. Intenta reenviarla desde Administración.' };
     }

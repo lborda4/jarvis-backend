@@ -55,6 +55,8 @@ export class JarvisPurchaseOrderDto {
 }
 
 export class CreateJarvisInvoiceRequestDto {
+  @ApiPropertyOptional({ description: 'Incluir el anexo guardado en el correo; requiere confirmación del usuario.' })
+  includeAttachmentInEmail?: boolean;
   @ApiPropertyOptional({ description: 'Borrador de esta empresa que contiene el adjunto interno.' })
   attachmentDraftId?: string;
   attachment?: import('../helpers/jarvis-invoice-attachment.helper').StoredInvoiceAttachment;
@@ -131,6 +133,8 @@ export class CreateJarvisInvoiceRequestDto {
 }
 
 export class CreateJarvisInvoiceResponseDto {
+  @ApiPropertyOptional()
+  emailWarning?: string;
   @ApiPropertyOptional()
   noteDocumentCredit?: string;
 
