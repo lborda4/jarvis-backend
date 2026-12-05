@@ -79,6 +79,7 @@ import {
 } from './dto/admin-company.dto';
 
 const ALLOWED_INTEGRATIONS = new Set<IntegrationProvider>([
+  IntegrationProvider.PURCHASES,
   IntegrationProvider.SIIGO,
   IntegrationProvider.JARVIS,
   IntegrationProvider.BOLD,
@@ -650,6 +651,8 @@ export class AdminService {
     const responsible = this.normalizeResponsible(request?.responsible);
     const integrations = this.normalizeIntegrations(request?.integrations);
     if (advisor && integrations.some(provider => provider !== IntegrationProvider.SIIGO && provider !== IntegrationProvider.JARVIS)) throw new BadRequestException('Selecciona integración Siigo o Jarvis.');
+    const purchasesPlan = integrations.includes(IntegrationProvider.PURCHASES)
+      ? await this.requirePlanForProvider(request?.purchasesPlanId?.trim(), IntegrationProvider.PURCHASES, 'Mis compras') : null;
     const siigoPlanId = request?.siigoPlanId?.trim();
     const jarvisPlanId = request?.jarvisPlanId?.trim();
 
@@ -754,6 +757,10 @@ export class AdminService {
       );
 
       for (const provider of integrations) {
+        if (provider === IntegrationProvider.PURCHASES && purchasesPlan) {
+          await manager.query("INSERT INTO integrations(company_id,provider,plan_id,active,subscription_status,subscription_started_at,included_document_types) VALUES($1,'PURCHASES',$2,true,'ACTIVE',now(),'[\"PURCHASE_INVOICE\"]')", [createdCompany.id, purchasesPlan.id]);
+          await manager.query('INSERT INTO purchase_download_accounts(company_id,plan_id) VALUES($1,$2)', [createdCompany.id, purchasesPlan.id]);
+        }
         if (provider === IntegrationProvider.SIIGO) {
           const integration = await ensureSiigoIntegration(
             manager,
@@ -1434,6 +1441,7 @@ export class AdminService {
       if (provider === IntegrationProvider.BOLD) {
         normalized.push(IntegrationProvider.BOLD);
       }
+      if (provider === IntegrationProvider.PURCHASES) normalized.push(IntegrationProvider.PURCHASES);
     }
 
     return normalized.filter((provider) => ALLOWED_INTEGRATIONS.has(provider));

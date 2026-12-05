@@ -1,5 +1,7 @@
+import { InvoiceAssistantModule } from './invoice-assistant/invoice-assistant.module';
 import { BillingModule } from './billing/billing.module';
 import './polyfills/crypto-global';
+import { PurchasesModule } from './purchases/purchases.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -23,7 +25,9 @@ import { ProductsModule } from './products/products.module';
 
 @Module({
   imports: [
+    PurchasesModule,
     AppConfigModule,
+    InvoiceAssistantModule,
     BillingModule,
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],

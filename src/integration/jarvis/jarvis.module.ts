@@ -84,6 +84,7 @@ import { JarvisTercerosRepository } from './repositories/jarvis-terceros.reposit
     JarvisTaxesRepository,
   ],
   exports: [
+    JarvisInvoiceSendService,
     JarvisSetupService,
     JarvisTercerosService,
     JarvisTercerosRepository,
