@@ -7,6 +7,7 @@ describe('Mis compras: aislamiento y procesamiento sin IA', () => {
     nextpyme = { getInvoiceXmlByCufe: jest.fn() };
     service = new PurchasesService(db, nextpyme);
   });
+  afterEach(() => { service.onModuleDestroy(); jest.useRealTimers(); });
   it('rechaza XML de otra empresa o de otro CUFE', () => {
     expect(purchaseNit('900.123.456-7')).toBe('900123456');
     expect(() => validatePurchaseOwnership({ cufe: 'abc', buyer: { documentNumber: '900123456' } }, '900.123.456-7', 'ABC')).not.toThrow();
@@ -54,5 +55,96 @@ describe('Mis compras: aislamiento y procesamiento sin IA', () => {
     const call = db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO purchase_download_jobs'));
     expect(JSON.parse(call[1][2])).toHaveLength(1);
     expect(nextpyme.getInvoiceXmlByCufe).not.toHaveBeenCalled();
+  });
+
+  async function waitForWorker() {
+    while ((service as any).worker) await (service as any).worker;
+  }
+
+  it('deja de consultar y de programar temporizadores cuando la cola está vacía', async () => {
+    jest.useFakeTimers();
+    db.query.mockResolvedValue([]);
+    service.onModuleInit();
+    await waitForWorker();
+    const queries = db.query.mock.calls.length;
+    expect(queries).toBe(2);
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(30 * 60 * 1000);
+    expect(db.query).toHaveBeenCalledTimes(queries);
+  });
+
+  it('despierta después de guardar una carga y vacía todos los trabajos pendientes', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(service, 'account').mockResolvedValue({ next_pyme_token: 'test-only' } as any);
+    jest.spyOn(service, 'preview').mockReturnValue([{ rowIndex: 1, cufe: 'a'.repeat(96), issuerName: '', errors: [] }]);
+    db.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('WITH candidate')) return pending.shift() ?? [];
+      return [];
+    });
+    const pending = [[{ id: 'one', company_id: 'company', rows: [] }], [{ id: 'two', company_id: 'company', rows: [] }]];
+    await service.start('company', undefined, [1]);
+    await waitForWorker();
+    expect(db.query.mock.calls.filter(([sql]) => sql.includes("status='DONE'"))).toHaveLength(2);
+    const insert = db.query.mock.calls.findIndex(([sql]) => sql.includes('INSERT INTO purchase_download_jobs'));
+    const claim = db.query.mock.calls.findIndex(([sql]) => sql.includes('WITH candidate'));
+    expect(claim).toBeGreaterThan(insert);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('recupera una carga interrumpida al vencer su concesión y después vuelve a reposo', async () => {
+    jest.useFakeTimers();
+    db.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ retryAfterMs: 120000 }])
+      .mockResolvedValueOnce([{ id: 'interrupted', company_id: 'company', rows: [] }])
+      .mockResolvedValue([]);
+    service.onModuleInit();
+    await waitForWorker();
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(120100);
+    await waitForWorker();
+    expect(db.query.mock.calls.some(([sql, args]) => sql.includes("status='DONE'") && args[0] === 'interrupted')).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('reactiva trabajos pendientes al consultar el estado tras un fallo o en otra instancia', async () => {
+    jest.spyOn(service, 'account').mockResolvedValue({} as any);
+    db.query.mockResolvedValueOnce([{ id: 'pending', status: 'PENDING' }])
+      .mockResolvedValueOnce([{ id: 'pending', company_id: 'company', rows: [] }])
+      .mockResolvedValue([]);
+    expect(await service.jobs('company')).toEqual([{ id: 'pending', status: 'PENDING' }]);
+    await waitForWorker();
+    expect(db.query.mock.calls.some(([sql]) => sql.includes("status='DONE'"))).toBe(true);
+  });
+
+  it('no pierde una carga creada mientras el worker estaba terminando', async () => {
+    let releaseRecovery!: (rows: unknown[]) => void;
+    const recovery = new Promise(resolve => { releaseRecovery = resolve; });
+    let enteredRecovery!: () => void;
+    const entered = new Promise<void>(resolve => { enteredRecovery = resolve; });
+    db.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('AS "retryAfterMs"')) { enteredRecovery(); return recovery; }
+      return [];
+    });
+    service.onModuleInit();
+    // La primera consulta terminó y la revisión de concesiones está en curso.
+    await entered;
+    expect(db.query).toHaveBeenCalledTimes(2);
+    jest.spyOn(service, 'account').mockResolvedValue({ next_pyme_token: 'test-only' } as any);
+    jest.spyOn(service, 'preview').mockReturnValue([{ rowIndex: 1, cufe: 'a'.repeat(96), issuerName: '', errors: [] }]);
+    await service.start('company', undefined, [1]);
+    db.query.mockResolvedValueOnce([{ id: 'new', company_id: 'company', rows: [] }]);
+    releaseRecovery([]);
+    await waitForWorker();
+    expect(db.query.mock.calls.some(([sql, args]) => sql.includes("status='DONE'") && args[0] === 'new')).toBe(true);
+  });
+
+  it('cancela la recuperación programada al apagar el servicio', async () => {
+    jest.useFakeTimers();
+    db.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ retryAfterMs: 120000 }]);
+    service.onModuleInit();
+    await waitForWorker();
+    service.onModuleDestroy();
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(db.query).toHaveBeenCalledTimes(2);
+    expect(jest.getTimerCount()).toBe(0);
   });
 });

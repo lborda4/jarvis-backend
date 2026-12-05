@@ -193,7 +193,8 @@ export class ElectronicDocumentsRepository {
   ): Promise<{ items: ElectronicDocument[]; total: number }> {
     const query = this.repository
       .createQueryBuilder('document')
-      .leftJoinAndSelect('document.company', 'company')
+      .leftJoin('document.company', 'company')
+      .addSelect(['company.id', 'company.name'])
       .orderBy('document.createdAt', 'DESC');
 
     if (filters.electronicDocumentType) {

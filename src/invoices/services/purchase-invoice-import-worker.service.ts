@@ -165,7 +165,8 @@ export class PurchaseInvoiceImportWorkerService
       `[job=${job.id}] Procesando lote de ${batch.length} fila(s).`,
     );
 
-    const nextPymeToken = await this.resolveCompanyNextPymeToken(job.companyId);
+    const company = await this.resolveCompanyInvoiceContext(job.companyId);
+    const nextPymeToken = company?.nextPymeToken?.trim() || undefined;
 
     // Instrumentación de concurrencia real: si nextPymeMaxConcurrent en el
     // log final resulta ser 1, las llamadas se están sirializando en algún
@@ -194,7 +195,7 @@ export class PurchaseInvoiceImportWorkerService
           return await this.buildPurchaseInvoicePayload(
             jobRow.rawRow as DianSalesInvoiceRow,
             nextPymeToken,
-            job.companyId,
+            company?.nit,
           );
         } finally {
           nextPymeInFlight -= 1;
@@ -567,26 +568,23 @@ export class PurchaseInvoiceImportWorkerService
     });
   }
 
-  /** Token propio de NextPyme de la empresa, si lo configuró un admin; si
-   * no, `undefined` (el cliente rechaza la consulta). */
-  private async resolveCompanyNextPymeToken(
+  /** NIT y token una vez por lote, sin cargar usuarios ni integraciones. */
+  private async resolveCompanyInvoiceContext(
     companyId: string,
-  ): Promise<string | undefined> {
+  ) {
     const trimmedCompanyId = companyId.trim();
 
     if (!trimmedCompanyId) {
-      return undefined;
+      return null;
     }
 
-    const company = await this.companiesRepository.findById(trimmedCompanyId);
-
-    return company?.nextPymeToken?.trim() || undefined;
+    return this.companiesRepository.findInvoiceContextById(trimmedCompanyId);
   }
 
   private async buildPurchaseInvoicePayload(
     row: DianSalesInvoiceRow,
     nextPymeToken?: string,
-    companyId?: string,
+    companyNit?: string,
   ): Promise<
     | {
         failed: false;
@@ -655,8 +653,7 @@ export class PurchaseInvoiceImportWorkerService
 
     if (row.importSource === 'CUFE') {
       try {
-        const company = companyId ? await this.companiesRepository.findById(companyId) : null;
-        Object.assign(row, resolveCufeImportRow(lookup.data, payload, company?.nit));
+        Object.assign(row, resolveCufeImportRow(lookup.data, payload, companyNit));
       } catch (error) {
         return { failed: true, errorReason: error instanceof Error ? error.message : 'No se pudo validar la factura consultada.', nextPymeAttempts, nextPymeRetryDelayMs };
       }

@@ -8,6 +8,8 @@ function setup() {
   const user = { id: 'advisor', email: 'laura@example.com', name: 'Laura', role: UserRole.ADVISOR, active: true, password: 'hash', passwordChangedAt: null };
   const users = { findByEmail: jest.fn().mockResolvedValue(user), findById: jest.fn().mockResolvedValue(user) };
   const links = { findAllByUserId: jest.fn().mockResolvedValue([]), findByUserIdAndCompanyId: jest.fn() };
+  Object.assign(users, { findForAuthentication: users.findById });
+  Object.assign(links, { findForAuthentication: links.findByUserIdAndCompanyId });
   const jwt = { signAsync: jest.fn().mockResolvedValue('signed'), verifyAsync: jest.fn().mockResolvedValue({ sub: user.id, type: 'refresh', companyId: null }) };
   const advisors = { register: jest.fn().mockResolvedValue(user), preview: jest.fn() };
   const service = new AuthService({} as never, jwt as never, { get: () => 'test' } as never, users as never, links as never, { getSubscription: jest.fn().mockResolvedValue({}) } as never, {} as never, advisors as never);
@@ -17,13 +19,13 @@ it('logs in an advisor without selecting or exposing a company', async () => {
   const f = setup(); const result = await f.service.login({ email: f.user.email, password: 'password' });
   expect(result.user).toMatchObject({ role: UserRole.ADVISOR, company: null }); expect(result.companies).toEqual([]);
   expect(f.jwt.signAsync).toHaveBeenCalledWith(expect.objectContaining({ companyId: null, sub: 'advisor' }), expect.anything());
-  expect(f.links.findAllByUserId).toHaveBeenCalledWith('advisor');
+  expect(f.links.findAllByUserId).not.toHaveBeenCalled();
 });
 it('renews an advisor session and retrieves its identity without company access', async () => {
   const f = setup(); await expect(f.service.refresh({ refreshToken: 'refresh' })).resolves.toEqual({ accessToken: 'signed', refreshToken: 'signed' });
   const result = await f.service.getMe({ userId: 'advisor', email: f.user.email, companyId: null, role: UserRole.ADVISOR });
   expect(result.user).toMatchObject({ role: UserRole.ADVISOR, company: null }); expect(result.companies).toEqual([]);
-  expect(f.links.findAllByUserId).toHaveBeenCalledWith('advisor'); expect(f.links.findByUserIdAndCompanyId).not.toHaveBeenCalled();
+  expect(f.links.findAllByUserId).not.toHaveBeenCalled(); expect(f.links.findByUserIdAndCompanyId).not.toHaveBeenCalled();
 });
 it('completes advisor registration with the fixed invited identity and a company-free session', async () => {
   const f = setup(); const request = { registrationToken: 'token', password: 'password', acceptPrivacyPolicy: true };
@@ -39,7 +41,7 @@ it('resolves the advisor role from the database, allowing the global access guar
   await expect(resolver.resolve({ sub: 'advisor', email: f.user.email, type: 'access', companyId: 'company' })).rejects.toThrow();
 });
 
-it('lists only linked companies on login and me, keeping the commercial landing company-free', async () => {
+it('loads linked companies only when requested after opening the company-free panel', async () => {
   const f = setup();
   const company = { id: 'owned-company', name: 'Mi empresa', nit: '900123456' };
   f.links.findAllByUserId.mockResolvedValue([{ company }]);
@@ -47,8 +49,10 @@ it('lists only linked companies on login and me, keeping the commercial landing 
   const me = await f.service.getMe({ userId: 'advisor', email: f.user.email, companyId: null });
   for (const result of [login, me]) {
     expect(result.user).toMatchObject({ role: UserRole.ADVISOR, company: null });
-    expect(result.companies).toEqual([expect.objectContaining(company)]);
+    expect(result.companies).toEqual([]);
   }
+  expect(f.links.findAllByUserId).not.toHaveBeenCalled();
+  expect((await f.service.listAvailableCompanies({ userId: f.user.id, email: f.user.email })).companies).toEqual([expect.objectContaining(company)]);
 });
 it('switches into a linked company without changing the advisor role and keeps it on refresh and me', async () => {
   const f = setup();
@@ -83,7 +87,8 @@ it('lists only linked companies and validates switching, refresh and membership 
   f.links.findByUserIdAndCompanyId.mockImplementation(async (_userId, id) => id === company.id ? { company, companyId: company.id, user: f.user } : null);
   const login = await f.service.login({ email: f.user.email, password: 'password' });
   expect(login.user.company).toBeNull();
-  expect(login.companies).toEqual([expect.objectContaining({ id: 'linked' })]);
+  expect(login.companies).toEqual([]);
+  expect((await f.service.listAvailableCompanies({ userId: f.user.id, email: f.user.email })).companies).toEqual([expect.objectContaining({ id: 'linked' })]);
   const current = { userId: f.user.id, email: f.user.email, companyId: null, role: UserRole.ADVISOR };
   await expect(f.service.switchCompany(current, { companyId: 'other' })).rejects.toThrow();
   const switched = await f.service.switchCompany(current, { companyId: 'linked' });

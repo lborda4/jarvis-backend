@@ -53,7 +53,7 @@ function buildService(overrides: {
       overrides.findCategoryByIdAndCompany ?? jest.fn().mockResolvedValue(null),
   };
   const companiesRepository = {
-    findById: jest.fn().mockResolvedValue(null),
+    findInvoiceContextById: jest.fn().mockResolvedValue(null),
   };
   const masterCatalogService = {
     getUnitMeasures: jest.fn().mockResolvedValue([]),

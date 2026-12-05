@@ -143,6 +143,11 @@ export class AuthController {
     return this.authService.getMe(currentUser);
   }
 
+  @Get('companies')
+  listAvailableCompanies(@CurrentUser() currentUser: AuthenticatedUser) {
+    return this.authService.listAvailableCompanies(currentUser);
+  }
+
   @Post('switch-company')
   @ApiOperation({ summary: 'Cambiar la empresa activa del usuario autenticado' })
   switchCompany(

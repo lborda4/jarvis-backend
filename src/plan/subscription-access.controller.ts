@@ -10,7 +10,7 @@ export class SubscriptionAccessController {
   @Get('access')
   async access(@CurrentUser() user: AuthenticatedUser) {
     if (!user.companyId) throw new BadRequestException('Selecciona una empresa.');
-    const integrations = await this.integrations.findAllByCompanyId(user.companyId);
+    const integrations = await this.integrations.findForSubscriptionAccess(user.companyId);
     return { items: integrations.filter(item => ['SIIGO', 'JARVIS'].includes(item.provider)).map(item => subscriptionAccess(item)) };
   }
 }

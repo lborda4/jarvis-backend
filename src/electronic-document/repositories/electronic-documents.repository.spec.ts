@@ -28,7 +28,7 @@ it('conserva costos definitivos al guardar un payload leído antes del enriqueci
 describe('import batch document filters', () => {
   it('combines exact document IDs with authenticated company scope', async () => {
     const query = {
-      leftJoinAndSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(),
+      leftJoin: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(), skip: jest.fn().mockReturnThis(),
       take: jest.fn().mockReturnThis(), getCount: jest.fn().mockResolvedValue(1),
       getMany: jest.fn().mockResolvedValue([]),
@@ -43,7 +43,7 @@ describe('import batch document filters', () => {
 describe('buscar referencia de factura de compra', () => {
   it.each([' FEV27381 ', 'a'.repeat(96), 'INV_10%'])('filtra consecutivo o CUFE sin buscar en proveedor (%s)', async search => {
     const query = {
-      leftJoinAndSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(),
+      leftJoin: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(), skip: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(),
       getCount: jest.fn().mockResolvedValue(0), getMany: jest.fn().mockResolvedValue([]),
     };

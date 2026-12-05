@@ -24,7 +24,7 @@ export class AuthenticatedUserResolverService {
     private readonly userCompaniesRepository: UserCompaniesRepository,
   ) {}
 
-  async resolve(payload: AuthTokenPayload): Promise<AuthenticatedUser> {
+  async resolve(payload: AuthTokenPayload, options: { panel?: boolean } = {}): Promise<AuthenticatedUser> {
     if (payload.type !== 'access') {
       throw new UnauthorizedException('Token de acceso inválido.');
     }
@@ -32,8 +32,8 @@ export class AuthenticatedUserResolverService {
     const requestedCompanyId = payload.companyId?.trim() ?? '';
 
     // Administradores y asesores pueden iniciar sesión sin empresa.
-    if (!requestedCompanyId) {
-      const user = await this.usersRepository.findById(payload.sub);
+    if (!requestedCompanyId || options.panel) {
+      const user = await this.usersRepository.findForAuthentication(payload.sub);
 
       if (!user?.active) {
         throw new UnauthorizedException('Usuario inactivo o no encontrado.');
@@ -41,24 +41,33 @@ export class AuthenticatedUserResolverService {
 
       this.assertSessionCurrent(user.passwordChangedAt, payload.iat);
 
-      resolveActiveCompanyId(
-        payload.companyId,
-        user.role,
-        'El token no contiene una empresa activa válida.',
-      );
+      if (options.panel && (user.role === UserRole.ADMIN || user.role === UserRole.ADVISOR)) {
+        return {
+          ...(user.role === UserRole.ADVISOR ? { role: user.role } : {}),
+          userId: user.id, email: user.email, companyId: null,
+        };
+      }
 
-      return {
-        ...(user.role === UserRole.ADVISOR ? { role: user.role } : {}),
-        userId: user.id,
-        email: user.email,
-        companyId: null,
-      };
+      if (!requestedCompanyId) {
+        resolveActiveCompanyId(
+          payload.companyId,
+          user.role,
+          'El token no contiene una empresa activa válida.',
+        );
+
+        return {
+          ...(user.role === UserRole.ADVISOR ? { role: user.role } : {}),
+          userId: user.id,
+          email: user.email,
+          companyId: null,
+        };
+      }
     }
 
     // Con empresa: un único query trae usuario + vínculo + empresa juntos,
     // en vez de dos consultas separadas en cada request autenticado.
     const userCompany =
-      await this.userCompaniesRepository.findByUserIdAndCompanyId(
+      await this.userCompaniesRepository.findForAuthentication(
         payload.sub,
         requestedCompanyId,
       );

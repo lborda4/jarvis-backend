@@ -8,6 +8,8 @@ import {
   AuthTokenPayload,
 } from '../interfaces/jwt-payload.interface';
 import { AppConfiguration } from '../../config/configuration';
+import type { Request } from 'express';
+import { isPanelRequest } from '../helpers/panel-request.helper';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -18,11 +20,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
+      passReqToCallback: true,
       secretOrKey: configService.get('jwt.accessSecret', { infer: true }),
     });
   }
 
-  validate(payload: AuthTokenPayload): Promise<AuthenticatedUser> {
-    return this.authenticatedUserResolverService.resolve(payload);
+  validate(request: Request, payload: AuthTokenPayload): Promise<AuthenticatedUser> {
+    return this.authenticatedUserResolverService.resolve(payload, { panel: isPanelRequest(request) });
   }
 }

@@ -37,6 +37,7 @@ import {
 import {
   buildAuthMeResponse,
   buildAuthTokensResponse,
+  mapCompanyToAuthCompanyDto,
 } from './mappers/auth-response.mapper';
 import { UsersRepository } from './repositories/users.repository';
 import { UserCompaniesRepository } from './repositories/user-companies.repository';
@@ -293,6 +294,11 @@ export class AuthService {
       throw new UnauthorizedException('La sesión expiró. Vuelve a iniciar sesión.');
     }
 
+    if (request.context === 'panel' && (user.role === UserRole.ADMIN || user.role === UserRole.ADVISOR)) {
+      // Conservar la selección permite volver a la aplicación; allí se valida
+      // de nuevo el vínculo. La renovación del panel solo necesita el usuario.
+      return this.generateTokens(user, payload.companyId?.trim() || null);
+    }
     const companyId = resolveActiveCompanyId(
       payload.companyId,
       user.role,
@@ -335,7 +341,6 @@ export class AuthService {
       throw new UnauthorizedException('Usuario inactivo o no encontrado.');
     }
 
-    const companies = await this.listCompaniesForUser(user.id, user.role);
     const companyId = resolveActiveCompanyId(
       currentUser.companyId,
       user.role,
@@ -343,8 +348,10 @@ export class AuthService {
     );
 
     if (!companyId) {
-      return buildAuthMeResponse(user, null, companies, null);
+      return buildAuthMeResponse(user, null, [], null);
     }
+
+    const companies = await this.listCompaniesForUser(user.id, user.role);
 
     const userCompany =
       await this.userCompaniesRepository.findByUserIdAndCompanyId(
@@ -371,7 +378,7 @@ export class AuthService {
     company: Company | null,
   ): Promise<AuthTokensResponseDto> {
     const tokens = await this.generateTokens(user, company?.id ?? null);
-    const companies = await this.listCompaniesForUser(user.id, user.role);
+    const companies = company ? await this.listCompaniesForUser(user.id, user.role) : [];
 
     return buildAuthTokensResponse(
       tokens.accessToken,
@@ -402,6 +409,13 @@ export class AuthService {
     }
   }
 
+  async listAvailableCompanies(currentUser: AuthenticatedUser) {
+    const user = await this.usersRepository.findById(currentUser.userId);
+    if (!user?.active) throw new UnauthorizedException('Usuario inactivo o no encontrado.');
+    const companies = await this.listCompaniesForUser(user.id, user.role);
+    return { companies: companies.map(mapCompanyToAuthCompanyDto) };
+  }
+
   private async listCompaniesForUser(userId: string, role?: UserRole): Promise<Company[]> {
     const links = role === UserRole.ADMIN
       ? await this.userCompaniesRepository.findAllByUserId(userId, true)
@@ -415,14 +429,10 @@ export class AuthService {
   private async resolveActiveCompanyForUser(
     user: User,
   ): Promise<Company | null> {
-    if (user.role === UserRole.ADVISOR) return null;
+    if (user.role === UserRole.ADVISOR || user.role === UserRole.ADMIN) return null;
     const companies = await this.listCompaniesForUser(user.id, user.role);
 
     if (companies.length === 0) {
-      if (user.role === UserRole.ADMIN) {
-        return null;
-      }
-
       throw new UnauthorizedException({
         message: AUTH_ERROR_MESSAGE.NO_ACTIVE_COMPANY,
         code: AUTH_ERROR_CODE.NO_ACTIVE_COMPANY,

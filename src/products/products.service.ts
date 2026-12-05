@@ -64,7 +64,7 @@ export class ProductsService {
   private async resolveCompanyNextPymeToken(
     companyId: string,
   ): Promise<string | undefined> {
-    const company = await this.companiesRepository.findById(companyId);
+    const company = await this.companiesRepository.findInvoiceContextById(companyId);
     return company?.nextPymeToken?.trim() || undefined;
   }
 

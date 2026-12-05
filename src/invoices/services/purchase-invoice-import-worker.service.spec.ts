@@ -134,7 +134,7 @@ function buildService(
     getInvoiceByCufe: jest.fn(),
     ...overrides.nextPymeApiClient,
   };
-  const companiesRepository = { findById: jest.fn().mockResolvedValue(null) };
+  const companiesRepository = { findInvoiceContextById: jest.fn().mockResolvedValue(null) };
   const siigoDocumentPreparationService = {
     prepareDocumentsInBackground: jest.fn(),
   };
@@ -498,8 +498,9 @@ describe('CUFE usa el mismo pipeline de preparación del Excel',()=>{
       }})},
       electronicDocumentService:{createFromPurchaseInvoiceRows:jest.fn().mockResolvedValue({documentsCreated:1,documentsReused:0,itemsTotal:1,documentsSkippedByPlanLimit:0,rows:[{cufe,documentId:'doc',skippedByPlanLimit:false}]})},
     });
-    context.companiesRepository.findById.mockResolvedValue({nit:'800123456',nextPymeToken:'token'} as never);
+    context.companiesRepository.findInvoiceContextById.mockResolvedValue({nit:'800123456',nextPymeToken:'token'} as never);
     await (context.service as any).processOneBatchForJob(buildJob({provider:'SIIGO'}));
+    expect(context.companiesRepository.findInvoiceContextById).toHaveBeenCalledTimes(1);
     if(foreign){
       expect(context.electronicDocumentService.createFromPurchaseInvoiceRows).not.toHaveBeenCalled();
       expect(context.siigoDocumentPreparationService.prepareDocumentsInBackground).not.toHaveBeenCalled();

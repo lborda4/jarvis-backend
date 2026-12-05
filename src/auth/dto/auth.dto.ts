@@ -14,6 +14,7 @@ export class LoginRequestDto {
 
 export class RefreshTokenRequestDto {
   refreshToken: string;
+  context?: 'panel';
 }
 
 export class AuthUserDto {

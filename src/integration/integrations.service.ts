@@ -20,7 +20,7 @@ export class IntegrationsService {
     }
 
     const integrations =
-      await this.integrationsRepository.findAllByCompanyId(trimmedCompanyId);
+      await this.integrationsRepository.findActiveProvidersByCompanyId(trimmedCompanyId);
 
     return {
       providers: integrations.map((integration) => integration.provider),

@@ -18,18 +18,20 @@ function setup(existing: Record<string, unknown> | null = null, companyExists = 
   };
   const findCompany = jest.fn().mockResolvedValue(companyExists ? company : null);
   const dataSource = { transaction: jest.fn(async work => work({ getRepository: entity => entity === Company ? { findOne: findCompany } : repository })) };
-  const service = new AdminService(dataSource as never, { findAllWithIntegrations: jest.fn().mockResolvedValue([company]) } as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
-  return { service, repository, siigo, dataSource };
+  const companies = { findAllWithIntegrations: jest.fn().mockResolvedValue([company]) };
+  const service = new AdminService(dataSource as never, companies as never, {} as never, {} as never, { resolveIncludedDocumentTypes: () => [] } as never, {} as never, {} as never, {} as never);
+  return { service, repository, siigo, dataSource, companies };
 }
 
 describe('Adding company integrations', () => {
   it.each([IntegrationProvider.BOLD, IntegrationProvider.JARVIS])('adds %s while preserving Siigo and its plan', async provider => {
-    const { service, repository, siigo } = setup();
+    const { service, repository, siigo, companies } = setup();
     const result = await service.addCompanyIntegration('company', provider);
     expect(result.company.integrations.map(item => item.provider)).toEqual(expect.arrayContaining([IntegrationProvider.SIIGO, provider]));
     expect(repository.update).not.toHaveBeenCalled();
     expect(siigo).toMatchObject({ active: true, planId: 'plan', credentials: { secret: 'keep' }, subscriptionStartedAt: new Date('2026-01-01') });
     expect(repository.create).toHaveBeenCalledWith(expect.objectContaining({ provider, companyId: 'company', active: true }));
+    expect(companies.findAllWithIntegrations).toHaveBeenCalledWith('company');
   });
   it('reactivates an existing integration preserving credentials and subscription', async () => {
     const existing = { id: 'bold', provider: IntegrationProvider.BOLD, active: false, credentials: { secret: 'bold-secret' }, planId: 'bold-plan' };

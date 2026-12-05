@@ -35,6 +35,8 @@ function setup() {
       company: id === demo.id ? demo : real,
     })),
   };
+  Object.assign(users, { findForAuthentication: users.findById });
+  Object.assign(links, { findForAuthentication: links.findByUserIdAndCompanyId });
   const jwt = {
     signAsync: jest.fn().mockResolvedValue('signed'),
     verifyAsync: jest

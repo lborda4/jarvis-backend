@@ -14,12 +14,53 @@ export function validatePurchaseOwnership(detail: { cufe: string; buyer: { docum
 type JobRow = { rowIndex: number; cufe: string; issuerName: string; errors: string[]; status?: string; error?: string; documentId?: string };
 @Injectable()
 export class PurchasesService implements OnModuleInit, OnModuleDestroy {
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private worker?: Promise<void>;
+  private wakeRequested = false;
+  private stopped = false;
   private busy = false;
   private logger = new Logger(PurchasesService.name);
   constructor(private db: DataSource, private nextpyme: NextPymeApiClient) {}
-  onModuleInit() { this.timer = setInterval(() => { void this.tick().catch(() => this.logger.error('No se pudo procesar la cola de Mis compras.')); }, 5000); this.timer.unref(); }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+  onModuleInit() { this.wakeWorker(); }
+  onModuleDestroy() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  /** Solo consulta al arrancar, recibir trabajo o recuperar una carga conocida. */
+  private wakeWorker(): void {
+    if (this.stopped) return;
+    this.wakeRequested = true;
+    if (this.worker) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.worker = Promise.resolve().then(async () => {
+      do {
+        this.wakeRequested = false;
+        while (!this.stopped && await this.tick()) { /* Vaciar la cola. */ }
+      } while (this.wakeRequested && !this.stopped);
+      if (this.stopped) return;
+      // Tras un reinicio puede haber una carga cuya concesión aún no venció.
+      // Programar solo su recuperación; una cola vacía queda sin temporizador.
+      const [running] = await this.db.query(`SELECT
+        ceil(extract(epoch FROM (min(updated_at) + interval '2 minutes' - now())) * 1000)::float AS "retryAfterMs"
+        FROM purchase_download_jobs WHERE status='RUNNING'`);
+      if (running?.retryAfterMs != null) this.scheduleWake(Math.max(5000, Number(running.retryAfterMs) + 100));
+    }).catch(() => {
+      this.logger.error('No se pudo procesar la cola de Mis compras.');
+      this.scheduleWake(30000);
+    }).finally(() => {
+      this.worker = undefined;
+      // Una solicitud pudo insertar un trabajo mientras terminaba el vaciado.
+      if (this.wakeRequested) this.wakeWorker();
+    });
+  }
+
+  private scheduleWake(delay: number): void {
+    if (this.stopped) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = undefined; this.wakeWorker(); }, delay);
+    this.timer.unref();
+  }
   async account(companyId: string, write = false) {
     const [row] = await this.db.query(`SELECT a.*,p.name,p.document_limit,p.sale_price_cop,
       c.next_pyme_token,c.nit,c.is_demo,(SELECT count(*)::int FROM purchase_download_documents d WHERE d.company_id=a.company_id AND d.created_at>=a.period_start) used
@@ -62,11 +103,14 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
       if (pending) throw new BadRequestException('Ya hay una carga en curso para esta empresa. Espera a que termine.');
       await manager.query(`INSERT INTO purchase_download_jobs(id,company_id,rows) VALUES($1,$2,$3::jsonb)`, [id, companyId, JSON.stringify(rows)]);
     });
+    this.wakeWorker();
     return { id };
   }
   async jobs(companyId: string) {
     await this.account(companyId);
-    return this.db.query(`SELECT id,status,rows,created_at FROM purchase_download_jobs WHERE company_id=$1 ORDER BY created_at DESC LIMIT 5`, [companyId]);
+    const jobs = await this.db.query(`SELECT id,status,rows,created_at FROM purchase_download_jobs WHERE company_id=$1 ORDER BY created_at DESC LIMIT 5`, [companyId]);
+    if (jobs.some(job => job.status === 'PENDING' || job.status === 'RUNNING')) this.wakeWorker();
+    return jobs;
   }
   async list(companyId: string, query: { search?: string; from?: string; to?: string; page?: string }) {
     await this.account(companyId);
@@ -107,14 +151,15 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
     return row ?? null;
   }
   async tick() {
-    if (this.busy) return;
+    if (this.busy) return false;
     this.busy = true;
     const lease = randomUUID();
     try {
       const [job] = await this.db.query(`WITH candidate AS (SELECT id FROM purchase_download_jobs WHERE status='PENDING' OR (status='RUNNING' AND updated_at < now()-interval '2 minutes') ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED), changed AS
         (UPDATE purchase_download_jobs SET status='RUNNING',lease_id=$1,updated_at=now() WHERE id IN(SELECT id FROM candidate) RETURNING *) SELECT * FROM changed`, [lease]);
-      if (!job) return;
+      if (!job) return false;
       for (const row of job.rows as JobRow[]) {
+        if (this.stopped) return false;
         if (row.status) continue;
         try {
           const account = await this.account(job.company_id, true);
@@ -142,9 +187,10 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
           row.error = error instanceof ForbiddenException || error instanceof BadRequestException ? error.message : 'No se pudo consultar el XML. Puedes volver a cargar esta factura.';
         }
         const result = await this.db.query(`WITH changed AS (UPDATE purchase_download_jobs SET rows=$3::jsonb,updated_at=now() WHERE id=$1 AND lease_id=$2 RETURNING id) SELECT id FROM changed`, [job.id, lease, JSON.stringify(job.rows)]);
-        if (!result.length) return;
+        if (!result.length) return true;
       }
       await this.db.query(`UPDATE purchase_download_jobs SET status='DONE',updated_at=now() WHERE id=$1 AND lease_id=$2`, [job.id, lease]);
+      return true;
     } finally { this.busy = false; }
   }
 }

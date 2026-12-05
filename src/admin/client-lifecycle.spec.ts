@@ -3,7 +3,7 @@ import type { Company } from '../company/entities/company.entity';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 
 const company = (paid = false) => ({ id: 'company', advisorId: 'advisor', commercialActivity: paid ? [{ kind: 'PAYMENT' }] : [], integrations: [] } as unknown as Company);
-const db = { getRepository: jest.fn(() => ({ count: jest.fn(async () => 1) })) };
+const db = { getRepository: jest.fn(() => ({ exists: jest.fn(async () => true) })) };
 const siigo = () => ({ id: 'siigo', provider: IntegrationProvider.SIIGO, active: true, accountsExcelImportedAt: new Date(), includedDocumentTypes: ['SUPPORT_DOCUMENT'], credentials: { username: 'user', access_key: 'key', document_types: { support_document_id: 1 } } });
 const jarvis = () => ({ id: 'jarvis', provider: IntegrationProvider.JARVIS, active: true, credentials: {
   business_name: 'Cliente', economic_activity: '1234', tax_regime: 'common', vat_regime: 'vat_responsible', tax_responsibility: 'O-13',
@@ -24,7 +24,7 @@ it('remains paid until all Siigo setup steps are complete', async () => {
 });
 it('requires actual imported accounts, not only the import timestamp', async () => {
   const client = company(true);client.integrations = [siigo()] as never;
-  expect(await clientLifecycleStatus(client, { getRepository: () => ({ count: async () => 0 }) } as never)).toBe('PAID');
+  expect(await clientLifecycleStatus(client, { getRepository: () => ({ exists: async () => false }) } as never)).toBe('PAID');
 });
 it('does not mark paid companies with no integrations or missing company data active', async () => {
   const client = company(true);expect(await clientLifecycleStatus(client, db as never)).toBe('PAID');

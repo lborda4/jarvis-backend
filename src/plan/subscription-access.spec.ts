@@ -58,28 +58,51 @@ describe('server read-only enforcement', () => {
   afterEach(() => jest.useRealTimers());
   const context = (method: string, originalUrl: string) => ({ getType: () => 'http', switchToHttp: () => ({ getRequest: () => ({ method, originalUrl, user: { companyId: 'client-a' } }) }) }) as never;
   it.each(['GET', 'HEAD', 'OPTIONS'])('allows %s reads and downloads without requiring a valid subscription', async method => {
-    const repository = { findAllByCompanyId: jest.fn() };
+    const repository = { findForSubscriptionAccess: jest.fn() };
     const next = { handle: jest.fn(() => of('read')) };
     await new SubscriptionAccessInterceptor(repository as never).intercept(context(method, '/invoices/file.pdf'), next);
-    expect(next.handle).toHaveBeenCalled(); expect(repository.findAllByCompanyId).not.toHaveBeenCalled();
+    expect(next.handle).toHaveBeenCalled(); expect(repository.findForSubscriptionAccess).not.toHaveBeenCalled();
   });
   it.each(['/invoices/import', '/integrations/siigo/purchases', '/products', '/import-sessions/a'])('rejects an expired SIIGO write to %s before the handler', async path => {
     const integration = build(IntegrationProvider.SIIGO);
     integration.jarvisCertificateTerm!.endsAt = '2020-01-01T05:00:00Z';
-    const repository = { findAllByCompanyId: jest.fn().mockResolvedValue([integration]) };
+    const repository = { findForSubscriptionAccess: jest.fn().mockResolvedValue([integration]) };
     const next = { handle: jest.fn(() => of('write')) };
     await expect(new SubscriptionAccessInterceptor(repository as never).intercept(context('POST', path), next)).rejects.toBeInstanceOf(ForbiddenException);
-    expect(repository.findAllByCompanyId).toHaveBeenCalledWith('client-a'); expect(next.handle).not.toHaveBeenCalled();
+    expect(repository.findForSubscriptionAccess).toHaveBeenCalledWith('client-a'); expect(next.handle).not.toHaveBeenCalled();
   });
   it('selects the explicit provider and keeps admin renewal and authentication accessible', async () => {
     const siigo = build(IntegrationProvider.SIIGO); siigo.jarvisCertificateTerm!.endsAt = '2020-01-01T05:00:00Z';
     const jarvis = build();
-    const repository = { findAllByCompanyId: jest.fn().mockResolvedValue([siigo, jarvis]) };
+    const repository = { findForSubscriptionAccess: jest.fn().mockResolvedValue([siigo, jarvis]) };
     const next = { handle: jest.fn(() => of('write')) };
     await new SubscriptionAccessInterceptor(repository as never).intercept(context('POST', '/integrations/jarvis/support-documents'), next);
     expect(next.handle).toHaveBeenCalled();
     for (const path of ['/admin/companies/a/tracking', '/auth/login', '/subscriptions/access']) expect(isSubscriptionMutation('POST', path)).toBe(false);
     expect(isSubscriptionMutation('POST', '/integrations/jarvis/terceros/lookup-nit')).toBe(false);
+  });
+
+  it('rechecks suspension on the next write without caching permission', async () => {
+    const integration = build(IntegrationProvider.SIIGO);
+    const repository = { findForSubscriptionAccess: jest.fn().mockResolvedValue([integration]) };
+    const next = { handle: jest.fn(() => of('write')) };
+    const interceptor = new SubscriptionAccessInterceptor(repository as never);
+    await interceptor.intercept(context('POST', '/products'), next);
+    integration.subscriptionStatus = 'SUSPENDED' as never;
+    await expect(interceptor.intercept(context('POST', '/products'), next)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(repository.findForSubscriptionAccess).toHaveBeenCalledTimes(2);
+    expect(next.handle).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a certificate inherited from another active integration', async () => {
+    const integration = build(IntegrationProvider.SIIGO);
+    const term = { ...integration.jarvisCertificateTerm!, endsAt: '2020-01-01T05:00:00Z' };
+    integration.jarvisCertificateTerm = null;
+    integration.company.integrations = [{ id: 'other', active: true, jarvisCertificateTerm: term }] as Integration[];
+    const repository = { findForSubscriptionAccess: jest.fn().mockResolvedValue([integration]) };
+    const next = { handle: jest.fn(() => of('write')) };
+    await expect(new SubscriptionAccessInterceptor(repository as never).intercept(context('POST', '/products'), next)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(next.handle).not.toHaveBeenCalled();
   });
 });
 

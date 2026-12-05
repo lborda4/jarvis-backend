@@ -3,6 +3,13 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UserCompany } from '../entities/user-company.entity';
+import type { Company } from '../../company/entities/company.entity';
+import type { AuthenticationUser } from './users.repository';
+
+type AuthenticationMembership = Pick<UserCompany, 'id' | 'companyId'> & {
+  user: AuthenticationUser | null;
+  company: Pick<Company, 'id' | 'isDemo'> | null;
+};
 
 @Injectable()
 export class UserCompaniesRepository {
@@ -33,6 +40,7 @@ export class UserCompaniesRepository {
     });
     return this.repository.find({
       where: { userId },
+      select: { id: true, companyId: true, company: { id: true, name: true, nit: true, isDemo: true, jarvisModules: true } },
       relations: { company: true },
       order: { createdAt: 'ASC' },
     });
@@ -44,6 +52,20 @@ export class UserCompaniesRepository {
   ): Promise<UserCompany | null> {
     return this.repository.findOne({
       where: { userId, companyId },
+      relations: { user: true, company: true },
+    });
+  }
+
+  /** La validación de cada request no necesita credenciales ni datos comerciales. */
+  findForAuthentication(userId: string, companyId: string): Promise<AuthenticationMembership | null> {
+    return this.repository.findOne({
+      where: { userId, companyId },
+      select: {
+        id: true,
+        companyId: true,
+        user: { id: true, email: true, active: true, role: true, passwordChangedAt: true },
+        company: { id: true, isDemo: true },
+      },
       relations: { user: true, company: true },
     });
   }

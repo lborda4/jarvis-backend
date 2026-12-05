@@ -10,6 +10,7 @@ import { applyJarvisTopUp, type ApplyJarvisTopUpRequest } from './apply-jarvis-t
 import { jarvisSubscriptionPeriod, startJarvisDocumentCycle } from '../plan/jarvis-subscription';
 import { assignJarvisCertificateTerm, type JarvisCertificateTerm } from '../plan/jarvis-certificate-term';
 import { UpdateAdminPlanRequestDto } from './dto/admin-plan.dto';
+import { ReadCache } from '../common/helpers/read-cache';
 import { billingMonthsFromCycle, companyTrackingDueDate, normalizeCompanyTracking, trackingToday } from './company-tracking';
 import { UpdateCompanySoftwareRequestDto } from './dto/admin-company.dto';
 import { UpdateCompanyTrackingDto } from './dto/admin-company.dto';
@@ -87,6 +88,7 @@ const ALLOWED_INTEGRATIONS = new Set<IntegrationProvider>([
 
 @Injectable()
 export class AdminService {
+  private readonly catalogCache = new ReadCache();
   constructor(
     private readonly dataSource: DataSource,
     private readonly companiesRepository: CompaniesRepository,
@@ -165,6 +167,11 @@ export class AdminService {
   }
 
   async listCities(companyId?: string): Promise<ListAdminCitiesResponseDto> {
+    return this.catalogCache.get('cities:' + (companyId?.trim() || 'issuer'), 24 * 60 * 60_000,
+      () => this.loadCities(companyId));
+  }
+
+  private async loadCities(companyId?: string): Promise<ListAdminCitiesResponseDto> {
     // Before a new company exists, use the configured issuer for this public catalog.
     // Explicit company requests keep using their own token.
     const catalogCompanyId = companyId?.trim() || (await this.companiesRepository.findByNit('902086460'))?.id;
@@ -209,7 +216,7 @@ export class AdminService {
         await ensureBoldIntegration(manager, companyId);
       }
     });
-    const company = (await this.companiesRepository.findAllWithIntegrations()).find(item => item.id === companyId);
+    const company = (await this.companiesRepository.findAllWithIntegrations(companyId)).find(item => item.id === companyId);
     if (!company) throw new NotFoundException('Empresa no encontrada.');
     return { company: this.mapCompany(company) };
   }
@@ -233,7 +240,7 @@ export class AdminService {
       selected.active = true;
       await repository.save(selected);
     });
-    const company = (await this.companiesRepository.findAllWithIntegrations()).find(item => item.id === companyId);
+    const company = (await this.companiesRepository.findAllWithIntegrations(companyId)).find(item => item.id === companyId);
     if (!company) throw new NotFoundException('Empresa no encontrada.');
     return { company: this.mapCompany(company) };
   }
@@ -320,14 +327,14 @@ export class AdminService {
       plan.salePriceCop = request.salePriceCop?.toFixed(2) ?? null;
     }
     const saved = await this.dataSource.getRepository(Plan).save(plan);
+    this.catalogCache.invalidate('plans');
     return { plan: this.mapPlan(saved) };
   }
   async listPlans(): Promise<ListAdminPlansResponseDto> {
-    const plans = await this.plansRepository.findAllActive();
-
-    return {
-      items: plans.map((plan) => this.mapPlan(plan)),
-    };
+    return this.catalogCache.get('plans', 60_000, async () => {
+      const plans = await this.plansRepository.findAllActive();
+      return { items: plans.map((plan) => this.mapPlan(plan)) };
+    });
   }
 
   listJarvisTopUps() {
@@ -582,7 +589,7 @@ export class AdminService {
       return company;
     });
     if (jarvisRenewal && jarvisRenewal.term) await this.assignJarvisPlanPackage(companyId);
-    const updated = (await this.companiesRepository.findAllWithIntegrations()).find(item => item.id === companyId);
+    const updated = (await this.companiesRepository.findAllWithIntegrations(companyId)).find(item => item.id === companyId);
     return { company: await this.mapCompanyWithDocumentQuotas(updated ?? company) };
   }
 
@@ -972,7 +979,7 @@ export class AdminService {
     }
 
     const updated = (
-      await this.companiesRepository.findAllWithIntegrations()
+      await this.companiesRepository.findAllWithIntegrations(companyId)
     ).find((item) => item.id === companyId);
 
     return {
@@ -1015,7 +1022,7 @@ export class AdminService {
     }
 
     const updated = (
-      await this.companiesRepository.findAllWithIntegrations()
+      await this.companiesRepository.findAllWithIntegrations(companyId)
     ).find((item) => item.id === companyId);
 
     return {

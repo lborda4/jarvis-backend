@@ -6,7 +6,7 @@ const id = '11111111-1111-4111-8111-111111111101';
 function setup(provider = IntegrationProvider.SIIGO) {
   const plan = { id, provider, name: 'Basico', code: 'basic', documentLimit: 100, includedDocumentTypes: [] };
   const save = jest.fn(async value => value);
-  const plans = { findById: jest.fn().mockResolvedValue(plan) };
+  const plans = { findById: jest.fn().mockResolvedValue(plan), findAllActive: jest.fn().mockResolvedValue([plan]) };
   const service = new AdminService(
     { getRepository: () => ({ save }) } as never, {} as never, plans as never,
     {} as never, {} as never, {} as never, {} as never, {} as never,
@@ -15,6 +15,16 @@ function setup(provider = IntegrationProvider.SIIGO) {
 }
 
 describe('Admin plan editing', () => {
+  it('reuses catalog reads and invalidates cached plans immediately after editing', async () => {
+    const { service, plans } = setup();
+    const first = await service.listPlans();
+    first.items[0].name = 'Modified response';
+    expect((await service.listPlans()).items[0].name).toBe('Basico');
+    expect(plans.findAllActive).toHaveBeenCalledTimes(1);
+    await service.updatePlan(id, { name: 'Updated', documentLimit: 50 });
+    expect((await service.listPlans()).items[0].name).toBe('Updated');
+    expect(plans.findAllActive).toHaveBeenCalledTimes(2);
+  });
   it.each([IntegrationProvider.SIIGO, IntegrationProvider.JARVIS])('updates %s without changing provider or code', async provider => {
     const { service, save } = setup(provider);
     const result = await service.updatePlan(id, { name: ' Plan 50 ', documentLimit: 50 });

@@ -11,7 +11,7 @@ export class SubscriptionAccessInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest();
     if (!request.user?.companyId || !isSubscriptionMutation(request.method, request.originalUrl ?? request.url)) return next.handle();
     const path: string = request.originalUrl ?? request.url;
-    const rows = await this.integrations.findAllByCompanyId(request.user.companyId);
+    const rows = await this.integrations.findForSubscriptionAccess(request.user.companyId);
     const explicitProvider = path.startsWith('/integrations/siigo') ? IntegrationProvider.SIIGO
       : path.startsWith('/integrations/jarvis') || path.startsWith('/payroll') ? IntegrationProvider.JARVIS : null;
     const integration = explicitProvider ? rows.find(item => item.provider === explicitProvider)

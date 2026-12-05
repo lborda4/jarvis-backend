@@ -80,6 +80,32 @@ export class IntegrationsRepository {
     });
   }
 
+  findActiveProvidersByCompanyId(companyId: string): Promise<Pick<Integration, 'provider'>[]> {
+    return this.repository.find({
+      where: { companyId, active: true },
+      select: { provider: true },
+      order: { provider: 'ASC' },
+    });
+  }
+
+  /** Vigencia actual, sin planes, credenciales ni historial de recargas. */
+  findForSubscriptionAccess(companyId: string): Promise<Integration[]> {
+    return this.repository.find({
+      where: { companyId, active: true },
+      select: {
+        id: true, companyId: true, provider: true, subscriptionStatus: true,
+        subscriptionStartedAt: true, createdAt: true, jarvisCertificateTerm: true,
+        company: {
+          id: true, trackingPeriodStart: true,
+          integrations: { id: true, active: true, jarvisCertificateTerm: true },
+        },
+      },
+      // SIIGO puede heredar la vigencia de otra integración de la misma empresa.
+      relations: { company: { integrations: true } },
+      order: { provider: 'ASC' },
+    });
+  }
+
   /** Actualización atómica de una sola resolución. GREATEST impide retrocesos por respuestas tardías. */
   async advanceJarvisResolutionNumber(companyId: string, key: string, resolution: JarvisDianResolution): Promise<void> {
     const rows = await this.repository.query(

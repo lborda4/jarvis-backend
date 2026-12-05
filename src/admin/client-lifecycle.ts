@@ -25,7 +25,7 @@ export async function clientLifecycleStatus(company: Company, db: DataSource): P
     } else {
       const included = integration.includedDocumentTypes?.length ? integration.includedDocumentTypes : integration.plan?.includedDocumentTypes ?? [];
       if (!areSiigoCredentialsConfigured(integration.credentials ?? {}) || !integration.accountsExcelImportedAt || !areSiigoDocumentTypesConfigured(integration.credentials, included)) return 'PAID';
-      const accounts = await db.getRepository(SiigoAccount).count({ where: { companyId: company.id, integrationId: integration.id } });
+      const accounts = await db.getRepository(SiigoAccount).exists({ where: { companyId: company.id, integrationId: integration.id } });
       if (!accounts) return 'PAID';
     }
   }

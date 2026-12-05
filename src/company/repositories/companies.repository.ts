@@ -17,6 +17,13 @@ export class CompaniesRepository {
     });
   }
 
+  findInvoiceContextById(id: string): Promise<Pick<Company, 'id' | 'nit' | 'nextPymeToken'> | null> {
+    return this.repository.findOne({
+      where: { id },
+      select: { id: true, nit: true, nextPymeToken: true },
+    });
+  }
+
   findByNit(nit: string): Promise<Company | null> {
     return this.repository.findOne({ where: { nit } });
   }
@@ -49,8 +56,9 @@ export class CompaniesRepository {
       .getMany();
   }
 
-  findAllWithIntegrations(): Promise<Company[]> {
+  findAllWithIntegrations(companyId?: string): Promise<Company[]> {
     return this.repository.find({
+      where: companyId === undefined ? undefined : { id: companyId },
       relations: {
         userCompanies: { user: true },
         integrations: {

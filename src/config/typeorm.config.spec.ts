@@ -18,7 +18,7 @@ describe('application TypeORM metadata', () => {
         'database.migrationsRun': false,
       })[key],
     };
-    const source = new MetadataDataSource(buildTypeOrmConfig(config as never) as DataSourceOptions);
+    const source = new MetadataDataSource({ ...buildTypeOrmConfig(config as never) as DataSourceOptions, migrations: [] });
     await source.buildWithoutConnecting();
     const metadata = source.getRepository(SiigoBoldCashRegister).metadata;
     expect(metadata.tableName).toBe('siigo_bold_cash_register');
