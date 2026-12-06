@@ -208,7 +208,6 @@ export class AdminCompanyListItemDto {
 }
 
 export class CreateAdminCompanyRequestDto {
-  purchasesPlanId?: string;
   @ApiProperty({ description: 'Correo que recibirá el enlace de creación de usuario.' })
   registrationEmail?: string;
   @ApiPropertyOptional({ enum: ['BILLING', 'PAYROLL'], isArray: true })

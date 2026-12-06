@@ -1,9 +1,8 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors, Header } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors, Header } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { getAuthenticatedCompanyId } from '../auth/helpers/authenticated-company.helper';
 import type { AuthenticatedUser } from '../auth/interfaces/jwt-payload.interface';
-import { AdminGuard } from '../admin/guards/admin.guard';
 import { PurchasesService } from './purchases.service';
 @Controller('purchases')
 export class PurchasesController {
@@ -23,12 +22,4 @@ export class PurchasesController {
     let rows: unknown; try { rows = JSON.parse(body.selectedRows ?? 'null'); } catch { rows = null; }
     return this.service.start(getAuthenticatedCompanyId(user), file, rows);
   }
-}
-@Controller('admin/purchases') @UseGuards(AdminGuard)
-export class AdminPurchasesController {
-  constructor(private service: PurchasesService) {}
-  @Get('companies/:id') @Header('Cache-Control','no-store')
-  get(@Param('id', ParseUUIDPipe) id: string) { return this.service.adminAccount(id); }
-  @Put('companies/:id')
-  configure(@Param('id', ParseUUIDPipe) id: string, @Body() body: { planId: string; expiresAt?: string | null; active?: boolean }) { return this.service.configure(id, body); }
 }

@@ -48,6 +48,8 @@ import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.c
 import { IntegrationsRepository } from '../integration/repositories/integrations.repository';
 import { Plan } from '../plan/entities/plan.entity';
 import { SubscriptionStatus } from '../plan/enums/subscription-status.enum';
+import { isSiigoTokenPlan } from '../plan/siigo-token-plan';
+import { ElectronicDocumentType } from '../electronic-document/enums/electronic-document-type.enum';
 import { PlanSubscriptionService } from '../plan/plan-subscription.service';
 import { PlansRepository } from '../plan/repositories/plans.repository';
 import { listJarvisTopUps, resolveJarvisTopUps } from '../plan/jarvis-top-ups';
@@ -80,7 +82,6 @@ import {
 } from './dto/admin-company.dto';
 
 const ALLOWED_INTEGRATIONS = new Set<IntegrationProvider>([
-  IntegrationProvider.PURCHASES,
   IntegrationProvider.SIIGO,
   IntegrationProvider.JARVIS,
   IntegrationProvider.BOLD,
@@ -658,8 +659,6 @@ export class AdminService {
     const responsible = this.normalizeResponsible(request?.responsible);
     const integrations = this.normalizeIntegrations(request?.integrations);
     if (advisor && integrations.some(provider => provider !== IntegrationProvider.SIIGO && provider !== IntegrationProvider.JARVIS)) throw new BadRequestException('Selecciona integración Siigo o Jarvis.');
-    const purchasesPlan = integrations.includes(IntegrationProvider.PURCHASES)
-      ? await this.requirePlanForProvider(request?.purchasesPlanId?.trim(), IntegrationProvider.PURCHASES, 'Mis compras') : null;
     const siigoPlanId = request?.siigoPlanId?.trim();
     const jarvisPlanId = request?.jarvisPlanId?.trim();
 
@@ -688,7 +687,8 @@ export class AdminService {
     let jarvisModules = includesJarvis
       ? validateJarvisModules(request.jarvisModules === undefined ? DEFAULT_JARVIS_MODULES : request.jarvisModules)
       : null;
-    const requestedDocumentTypes =
+    const selectedSiigoPlan = includesSiigo && siigoPlanId ? await this.requirePlanForProvider(siigoPlanId, IntegrationProvider.SIIGO, 'SIIGO') : null;
+    const requestedDocumentTypes = isSiigoTokenPlan(selectedSiigoPlan) ? [ElectronicDocumentType.PURCHASE_INVOICE] :
       this.planSubscriptionService.normalizeDocumentTypes(
         request?.includedDocumentTypes,
       );
@@ -702,13 +702,7 @@ export class AdminService {
       );
     }
 
-    const siigoPlan = includesSiigo
-      ? await this.requirePlanForProvider(
-          siigoPlanId,
-          IntegrationProvider.SIIGO,
-          'SIIGO',
-        )
-      : null;
+    const siigoPlan = includesSiigo ? selectedSiigoPlan ?? await this.requirePlanForProvider(siigoPlanId, IntegrationProvider.SIIGO, 'SIIGO') : null;
     const jarvisPlan = includesJarvis
       ? await this.requirePlanForProvider(
           jarvisPlanId,
@@ -764,10 +758,6 @@ export class AdminService {
       );
 
       for (const provider of integrations) {
-        if (provider === IntegrationProvider.PURCHASES && purchasesPlan) {
-          await manager.query("INSERT INTO integrations(company_id,provider,plan_id,active,subscription_status,subscription_started_at,included_document_types) VALUES($1,'PURCHASES',$2,true,'ACTIVE',now(),'[\"PURCHASE_INVOICE\"]')", [createdCompany.id, purchasesPlan.id]);
-          await manager.query('INSERT INTO purchase_download_accounts(company_id,plan_id) VALUES($1,$2)', [createdCompany.id, purchasesPlan.id]);
-        }
         if (provider === IntegrationProvider.SIIGO) {
           const integration = await ensureSiigoIntegration(
             manager,
@@ -785,6 +775,7 @@ export class AdminService {
             integration.subscriptionStartedAt = new Date();
           }
           await integrationsRepository.save(integration);
+          if (isSiigoTokenPlan(siigoPlan)) await manager.query('INSERT INTO purchase_download_accounts(company_id,plan_id) VALUES($1,$2)', [createdCompany.id, siigoPlan!.id]);
         }
 
         if (provider === IntegrationProvider.JARVIS) {
@@ -1448,7 +1439,7 @@ export class AdminService {
       if (provider === IntegrationProvider.BOLD) {
         normalized.push(IntegrationProvider.BOLD);
       }
-      if (provider === IntegrationProvider.PURCHASES) normalized.push(IntegrationProvider.PURCHASES);
+
     }
 
     return normalized.filter((provider) => ALLOWED_INTEGRATIONS.has(provider));

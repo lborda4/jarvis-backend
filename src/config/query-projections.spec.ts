@@ -106,12 +106,13 @@ describe('SQL de consultas frecuentes sin datos innecesarios', () => {
     expect(read().parameters).toEqual([]);
   });
 
-  it('consulta proveedores activos de una empresa sin cargar planes ni datos de configuración', async () => {
+  it('consulta proveedores y código del plan sin cargar credenciales ni datos comerciales', async () => {
     const repository = source.getRepository(Integration);
     const read = captureFind(repository);
     await new IntegrationsRepository(repository).findActiveProvidersByCompanyId('company-1');
     expect(read().sql).toContain('"provider"');
-    expect(read().sql).not.toContain('JOIN');
+    expect(read().sql).toContain('JOIN');
+    expect(read().sql).toContain('"code"');
     expect(read().sql).not.toContain('"credentials"');
     expect(read().sql).not.toContain('"top_up_operations"');
     expect(read().sql).toContain('"company_id" =');

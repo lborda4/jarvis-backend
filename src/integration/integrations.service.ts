@@ -24,6 +24,7 @@ export class IntegrationsService {
 
     return {
       providers: integrations.map((integration) => integration.provider),
+      siigoPlanCode: integrations.find(integration => integration.provider === 'SIIGO')?.plan?.code ?? null,
     };
   }
 }

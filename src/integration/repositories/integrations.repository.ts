@@ -80,10 +80,11 @@ export class IntegrationsRepository {
     });
   }
 
-  findActiveProvidersByCompanyId(companyId: string): Promise<Pick<Integration, 'provider'>[]> {
+  findActiveProvidersByCompanyId(companyId: string): Promise<Pick<Integration, 'provider' | 'plan'>[]> {
     return this.repository.find({
       where: { companyId, active: true },
-      select: { provider: true },
+      select: { provider: true, plan: { code: true } },
+      relations: { plan: true },
       order: { provider: 'ASC' },
     });
   }

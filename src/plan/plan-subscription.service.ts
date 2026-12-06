@@ -23,6 +23,7 @@ import { SubscriptionStatus } from './enums/subscription-status.enum';
 import { PlansRepository } from './repositories/plans.repository';
 import { jarvisConsumptionStart, jarvisDocumentLimit, jarvisSubscriptionPeriod } from './jarvis-subscription';
 import { assignJarvisCertificateTerm, type JarvisCertificateTerm } from './jarvis-certificate-term';
+import { isSiigoTokenPlan } from './siigo-token-plan';
 import { subscriptionAccess } from './subscription-access';
 
 export type DocumentQuotaNoticeCode = 'LOW' | 'EXHAUSTED';
@@ -136,6 +137,7 @@ export class PlanSubscriptionService {
   resolveIncludedDocumentTypes(
     integration: Integration,
   ): ElectronicDocumentType[] {
+    if (isSiigoTokenPlan(integration.plan)) return [ElectronicDocumentType.PURCHASE_INVOICE];
     if (integration.provider === IntegrationProvider.JARVIS) {
       return [...ALLOWED_DOCUMENT_TYPES];
     }
@@ -236,6 +238,8 @@ export class PlanSubscriptionService {
     if (provider === IntegrationProvider.SIIGO && !subscriptionAccess(integration).canWrite)
       throw new ForbiddenException('La suscripción SIIGO venció. Solo puedes consultar documentos; no puedes importar ni realizar cambios.');
 
+    if (isSiigoTokenPlan(integration.plan)) throw new ForbiddenException('Tu token permite descargar compras. No incluye causación ni envío a Siigo.');
+
     const includedTypes = this.resolveIncludedDocumentTypes(integration);
     const isJarvis = provider === IntegrationProvider.JARVIS;
 
@@ -314,6 +318,8 @@ export class PlanSubscriptionService {
       );
     }
 
+    const wasTokenPlan = isSiigoTokenPlan(params.integration.plan);
+    const tokenPlan = isSiigoTokenPlan(plan);
     const shouldRestart =
       params.restartSubscription === true || !params.integration.planId;
 
@@ -347,6 +353,25 @@ export class PlanSubscriptionService {
       params.integration.pendingInitialDocuments = plan.documentLimit === null ? 0 : plan.documentLimit + 1;
     }
 
+    if (tokenPlan || wasTokenPlan) {
+      if (tokenPlan) {
+        params.integration.includedDocumentTypes = [ElectronicDocumentType.PURCHASE_INVOICE];
+        params.integration.documentLimits = null;
+      } else if (params.includedDocumentTypes === undefined) {
+        params.integration.includedDocumentTypes = this.normalizeDocumentTypes(plan.includedDocumentTypes);
+      }
+      return this.electronicDocumentsRepository.manager.connection.transaction(async manager => {
+        await manager.query("SELECT pg_advisory_xact_lock(hashtext('purchase-downloads:' || $1))", [params.integration.companyId]);
+        const saved = await manager.getRepository(Integration).save(params.integration);
+        if (tokenPlan) {
+          await manager.query(`INSERT INTO purchase_download_accounts(company_id,plan_id,active) VALUES($1,$2,true)
+            ON CONFLICT(company_id) DO UPDATE SET plan_id=$2,active=true,updated_at=now()`, [saved.companyId, plan.id]);
+        } else {
+          await manager.query('UPDATE purchase_download_accounts SET active=false,updated_at=now() WHERE company_id=$1', [saved.companyId]);
+        }
+        return saved;
+      });
+    }
     return this.integrationsRepository.save(params.integration);
   }
 
@@ -385,6 +410,21 @@ export class PlanSubscriptionService {
     integration: Integration,
   ): Promise<PlanSubscriptionSnapshot> {
     const plan = integration.plan;
+    if (isSiigoTokenPlan(plan)) {
+      const [account] = await this.electronicDocumentsRepository.manager.query(`SELECT a.active,a.expires_at,
+        (SELECT count(*)::int FROM purchase_download_documents d WHERE d.company_id=a.company_id AND d.created_at>=a.period_start) used
+        FROM purchase_download_accounts a WHERE a.company_id=$1`, [integration.companyId]);
+      const used = account?.used ?? 0;
+      const limit = plan!.documentLimit;
+      const remaining = limit === null ? null : Math.max(0, limit - used);
+      return { status: !account?.active ? SubscriptionStatus.SUSPENDED : integration.subscriptionStatus,
+        startedAt: integration.subscriptionStartedAt?.toISOString() ?? null,
+        expiresAt: account?.expires_at ? new Date(account.expires_at).toISOString() : null,
+        expired: Boolean(account?.expires_at && new Date(account.expires_at) <= new Date()),
+        documentLimit: limit, documentsUsed: used, remaining,
+        includedDocumentTypes: [ElectronicDocumentType.PURCHASE_INVOICE],
+        plan: { id: plan!.id, name: plan!.name, code: plan!.code, documentLimit: limit, includedDocumentTypes: [ElectronicDocumentType.PURCHASE_INVOICE] } };
+    }
     const includedDocumentTypes = this.resolveIncludedDocumentTypes(integration);
 
     if (!plan && !(integration.provider === IntegrationProvider.SIIGO && integration.documentLimits)) {

@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PurchasesService, purchaseNit, validatePurchaseOwnership } from './purchases.service';
-describe('Mis compras: aislamiento y procesamiento sin IA', () => {
+describe('Tu token: aislamiento y procesamiento sin IA', () => {
   let db: any, nextpyme: any, service: PurchasesService;
   beforeEach(() => {
     db = { query: jest.fn(), transaction: jest.fn(async work => work(db)) };
@@ -18,7 +18,7 @@ describe('Mis compras: aislamiento y procesamiento sin IA', () => {
     db.query.mockResolvedValue([{ expires_at: '2020-01-01', document_limit: 100, used: 2 }]);
     expect((await service.status('company')).expired).toBe(true);
     await expect(service.account('company', true)).rejects.toThrow(ForbiddenException);
-    expect(db.query.mock.calls[0][0]).toContain("i.provider='PURCHASES'");
+    expect(db.query.mock.calls[0][0]).toContain("i.provider='SIIGO'");
   });
   it('no permite entrar a una empresa sin el plan activo', async () => {
     db.query.mockResolvedValue([]);

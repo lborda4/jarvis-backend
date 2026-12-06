@@ -10,4 +10,7 @@ export class IntegrationProvidersResponseDto {
       'Proveedores de integración activos configurados para la empresa.',
   })
   providers: IntegrationProvider[];
+
+  @ApiProperty({ required: false, nullable: true, type: String })
+  siigoPlanCode?: string | null;
 }

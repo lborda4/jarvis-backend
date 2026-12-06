@@ -46,7 +46,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
         FROM purchase_download_jobs WHERE status='RUNNING'`);
       if (running?.retryAfterMs != null) this.scheduleWake(Math.max(5000, Number(running.retryAfterMs) + 100));
     }).catch(() => {
-      this.logger.error('No se pudo procesar la cola de Mis compras.');
+      this.logger.error('No se pudo procesar la cola de Tu token.');
       this.scheduleWake(30000);
     }).finally(() => {
       this.worker = undefined;
@@ -62,15 +62,15 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
     this.timer.unref();
   }
   async account(companyId: string, write = false) {
-    const [row] = await this.db.query(`SELECT a.*,p.name,p.document_limit,p.sale_price_cop,
+    const [row] = await this.db.query(`SELECT a.*,p.name,p.document_limit,p.sale_price_cop,i.subscription_status,
       c.next_pyme_token,c.nit,c.is_demo,(SELECT count(*)::int FROM purchase_download_documents d WHERE d.company_id=a.company_id AND d.created_at>=a.period_start) used
       FROM purchase_download_accounts a JOIN plans p ON p.id=a.plan_id JOIN companies c ON c.id=a.company_id
-      JOIN integrations i ON i.company_id=a.company_id AND i.provider='PURCHASES' AND i.active=true
-      WHERE a.company_id=$1 AND a.active=true AND p.active=true AND p.provider='PURCHASES'`, [companyId]);
-    if (!row) throw new ForbiddenException('La empresa no tiene habilitado el plan Mis compras.');
+      JOIN integrations i ON i.company_id=a.company_id AND i.provider='SIIGO' AND i.plan_id=a.plan_id AND i.active=true
+      WHERE a.company_id=$1 AND a.active=true AND p.active=true AND p.provider='SIIGO' AND p.code='PURCHASE_DOWNLOADS'`, [companyId]);
+    if (!row) throw new ForbiddenException('La empresa no tiene habilitado el plan Tu token.');
     if (write && row.is_demo) throw new ForbiddenException('La consulta real de compras no está disponible en la empresa de prueba.');
-    row.expired = Boolean(row.expires_at && new Date(row.expires_at) <= new Date());
-    if (write && row.expired) throw new ForbiddenException('El plan Mis compras está vencido. Puedes consultar y descargar tus documentos; renueva para cargar nuevas compras.');
+    row.expired = Boolean((row.expires_at && new Date(row.expires_at) <= new Date()) || ['SUSPENDED', 'CANCELLED'].includes(row.subscription_status));
+    if (write && row.expired) throw new ForbiddenException('El plan Tu token está vencido. Puedes consultar y descargar tus documentos; renueva para cargar nuevas compras.');
     return row;
   }
   async status(companyId: string) {
@@ -129,27 +129,6 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
     if (!row) throw new NotFoundException('No se encontró la compra en esta empresa.');
     return row;
   }
-  async configure(companyId: string, body: { planId: string; expiresAt?: string | null; active?: boolean }) {
-    if (!/^[a-f\d-]{36}$/i.test(body.planId ?? '')) throw new BadRequestException('Selecciona el plan Mis compras.');
-    if (body.expiresAt && (!/^\d{4}-\d{2}-\d{2}$/.test(body.expiresAt) || Number.isNaN(Date.parse(body.expiresAt)))) throw new BadRequestException('La fecha de vencimiento no es válida.');
-    await this.db.transaction(async manager => {
-      await manager.query(`SELECT pg_advisory_xact_lock(hashtext('purchase-downloads:' || $1))`, [companyId]);
-      const [plan] = await manager.query(`SELECT id FROM plans WHERE id=$1 AND provider='PURCHASES' AND active=true`, [body.planId]);
-      if (!plan) throw new BadRequestException('El plan seleccionado no corresponde a Mis compras.');
-      const [company] = await manager.query('SELECT id FROM companies WHERE id=$1', [companyId]);
-      if (!company) throw new NotFoundException('No se encontró la empresa.');
-      await manager.query(`INSERT INTO purchase_download_accounts(company_id,plan_id,active,expires_at) VALUES($1,$2,$3,$4)
-        ON CONFLICT(company_id) DO UPDATE SET plan_id=$2,active=$3,expires_at=$4,updated_at=now()`, [companyId, body.planId, body.active !== false, body.expiresAt ? body.expiresAt + 'T23:59:59.999-05:00' : null]);
-      await manager.query(`INSERT INTO integrations(company_id,provider,plan_id,active,subscription_status,subscription_started_at,included_document_types)
-        VALUES($1,'PURCHASES',$2,$3,'ACTIVE',now(),'["PURCHASE_INVOICE"]')
-        ON CONFLICT(company_id,provider) DO UPDATE SET plan_id=$2,active=$3,subscription_status='ACTIVE'`, [companyId, body.planId, body.active !== false]);
-    });
-    return { saved: true };
-  }
-  async adminAccount(companyId: string) {
-    const [row] = await this.db.query('SELECT plan_id,active,expires_at FROM purchase_download_accounts WHERE company_id=$1', [companyId]);
-    return row ?? null;
-  }
   async tick() {
     if (this.busy) return false;
     this.busy = true;
@@ -166,7 +145,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
           const [existing] = await this.db.query('SELECT id FROM purchase_download_documents WHERE company_id=$1 AND cufe=$2', [job.company_id, row.cufe]);
           if (existing) { row.documentId = existing.id; row.status = 'REUSED'; }
           else {
-            if (account.document_limit != null && account.used >= account.document_limit) throw new ForbiddenException('Se agotó el cupo del plan Mis compras.');
+            if (account.document_limit != null && account.used >= account.document_limit) throw new ForbiddenException('Se agotó el cupo del plan Tu token.');
             const xml = await this.nextpyme.getInvoiceXmlByCufe(row.cufe, account.next_pyme_token);
             if (/<!DOCTYPE|<!ENTITY/i.test(xml) || Buffer.byteLength(xml) > 10 * 1024 * 1024) throw new BadRequestException('El XML recibido no es válido.');
             const id = randomUUID(), detail = mapInvoiceXmlToPurchaseInvoiceDownload(xml, id, row.cufe);
@@ -176,7 +155,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
               const [saved] = await manager.query('SELECT id FROM purchase_download_documents WHERE company_id=$1 AND cufe=$2', [job.company_id, row.cufe]);
               if (saved) { row.documentId = saved.id; row.status = 'REUSED'; return; }
               const fresh = await this.account(job.company_id, true);
-              if (fresh.document_limit !== null && fresh.used >= fresh.document_limit) throw new ForbiddenException('Se agotó el cupo del plan Mis compras.');
+              if (fresh.document_limit !== null && fresh.used >= fresh.document_limit) throw new ForbiddenException('Se agotó el cupo del plan Tu token.');
               await manager.query(`INSERT INTO purchase_download_documents(id,company_id,cufe,invoice_number,supplier_name,supplier_nit,issue_date,total,xml,detail)
                 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`, [id, job.company_id, row.cufe, detail.invoiceNumber, detail.issuer.name, detail.issuer.documentNumber, detail.issueDate, detail.total, xml, JSON.stringify(detail)]);
               row.documentId = id; row.status = 'IMPORTED';
