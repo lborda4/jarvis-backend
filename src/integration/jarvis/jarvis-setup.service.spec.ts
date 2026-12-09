@@ -114,6 +114,63 @@ function buildRequest(
   } as SaveJarvisResolutionRequestDto;
 }
 
+describe('consecutivo manual de la resolución', () => {
+  it.each([JarvisResolutionKind.ELECTRONIC_INVOICE, JarvisResolutionKind.SUPPORT_DOCUMENT])('persiste el consecutivo de %s, lo recupera y lo usa para emitir', async kind => {
+    const { service, integrationsRepository, nextPymeApiClient } = buildService({});
+    const saved = await service.saveResolution(buildRequest({ kind, fromNumber: 100, toNumber: 500, nextConsecutive: 248 }), 'company-1');
+    expect(saved.resolution).toMatchObject({ fromNumber: 100, toNumber: 500, nextConsecutive: 248 });
+    const key = kind === JarvisResolutionKind.SUPPORT_DOCUMENT ? 'support_document' : 'electronic_invoice';
+    const integration = integrationsRepository.save.mock.calls.at(-1)![0];
+    expect(integration.credentials.resolutions[key]).toMatchObject({ fromNumber: 100, toNumber: 500, nextConsecutive: 248 });
+    expect(nextPymeApiClient.putConfigResolution).toHaveBeenCalledWith(expect.objectContaining({ from: 100, to: 500 }), 'company-token');
+    integrationsRepository.findByCompanyAndProvider.mockResolvedValue(integration);
+    const status = await service.getCredentialsStatus('company-1');
+    const statusResolution = kind === JarvisResolutionKind.SUPPORT_DOCUMENT ? status.supportDocumentResolution : status.electronicInvoiceResolution;
+    expect(statusResolution).toMatchObject({ fromNumber: 100, toNumber: 500, nextConsecutive: 248 });
+    expect(await service.allocateResolutionNumber('company-1', kind)).toMatchObject({ number: 248 });
+    await service.commitResolutionNumber('company-1', kind, 248, 'FE');
+    expect(await service.allocateResolutionNumber('company-1', kind)).toMatchObject({ number: 249 });
+  });
+
+  it.each([100, 500])('acepta el límite autorizado %s', async nextConsecutive => {
+    const { service } = buildService({});
+    const saved = await service.saveResolution(buildRequest({ fromNumber: 100, toNumber: 500, nextConsecutive }), 'company-1');
+    expect(saved.resolution.nextConsecutive).toBe(nextConsecutive);
+  });
+
+  it.each([99, 501, 0, -1, 100.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, null, '248'])('rechaza %s antes de modificar NextPyme o la base de datos', async nextConsecutive => {
+    const { service, integrationsRepository, nextPymeApiClient } = buildService({});
+    await expect(service.saveResolution(buildRequest({ fromNumber: 100, toNumber: 500, nextConsecutive: nextConsecutive as number }), 'company-1')).rejects.toThrow('entero entre 100 y 500');
+    expect(nextPymeApiClient.putConfigResolution).not.toHaveBeenCalled();
+    expect(integrationsRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('valida contra el rango consultado en DIAN aunque el cliente envíe otros límites', async () => {
+    const { service, integrationsRepository, nextPymeApiClient } = buildService({ listResolutions: jest.fn().mockResolvedValue([
+      { prefix: 'FE', resolution: '18760000001', type_document_id: 1, from: 100, to: 500, dianVigency: true },
+    ]) });
+    await expect(service.saveResolution(buildRequest({ fromNumber: 1, toNumber: 10000, nextConsecutive: 50 }), 'company-1')).rejects.toThrow('entero entre 100 y 500');
+    expect(nextPymeApiClient.putConfigResolution).not.toHaveBeenCalled();
+    expect(integrationsRepository.save).not.toHaveBeenCalled();
+    const saved = await service.saveResolution(buildRequest({ fromNumber: 1, toNumber: 10000, nextConsecutive: 248 }), 'company-1');
+    expect(saved.resolution).toMatchObject({ fromNumber: 100, toNumber: 500, nextConsecutive: 248 });
+  });
+
+  it('conserva el consecutivo guardado si un cliente anterior no envía el campo nuevo', async () => {
+    const { service, integrationsRepository } = buildService({});
+    await service.saveResolution(buildRequest({ nextConsecutive: 248 }), 'company-1');
+    integrationsRepository.findByCompanyAndProvider.mockResolvedValue(integrationsRepository.save.mock.calls.at(-1)![0]);
+    const saved = await service.saveResolution(buildRequest(), 'company-1');
+    expect(saved.resolution.nextConsecutive).toBe(248);
+  });
+
+  it('no persiste el nuevo consecutivo si NextPyme rechaza la resolución', async () => {
+    const { service, integrationsRepository } = buildService({ putConfigResolution: jest.fn().mockRejectedValue(new Error('Rejected')) });
+    await expect(service.saveResolution(buildRequest({ nextConsecutive: 248 }), 'company-1')).rejects.toThrow('Rejected');
+    expect(integrationsRepository.save).not.toHaveBeenCalled();
+  });
+});
+
 describe('JarvisSetupService.saveCredentials — identidad del contribuyente', () => {
   const request = {
     business_name: '', person_type: CompanyPersonType.NATURAL_PERSON,

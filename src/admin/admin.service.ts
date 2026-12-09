@@ -3,7 +3,7 @@ import { BillingOrder } from '../billing/billing-order.entity';
 import { clientLifecycleStatus } from './client-lifecycle';
 import { withBillingOperation } from '../integration/jarvis/helpers/jarvis-billing-operation';
 import { commercialActivity } from './commercial-activity';
-import { advisorSaleItems, recordAdvisorSale, planSaleTerms } from '../advisor/advisor-commission';
+import { advisorSaleItems, commissionCop, recordAdvisorSale, planSaleTerms } from '../advisor/advisor-commission';
 import { AdvisorSale } from '../advisor/advisor-sale.entity';
 import { Advisor } from '../auth/entities/advisor.entity';
 import { applyJarvisTopUp, type ApplyJarvisTopUpRequest } from './apply-jarvis-top-up';
@@ -822,7 +822,8 @@ export class AdminService {
 
       if (advisor) {
         for (const plan of [siigoPlan, jarvisPlan]) if (plan) await recordAdvisorSale(manager, createdCompany, plan, `initial-${plan.provider}`, {
-          topUps: plan.provider === IntegrationProvider.JARVIS ? commercialTopUps.filter(item => item.kind !== 'DOCUMENTS' || Boolean(nextPymeToken)) : [],
+          // El pedido comercial existe desde el alta, aunque NextPyme se configure después del pago.
+          topUps: plan.provider === IntegrationProvider.JARVIS ? commercialTopUps : [],
         });
       }
       const existingLink = advisor ? true : await userCompaniesRepository.findOne({
@@ -1197,6 +1198,8 @@ export class AdminService {
       resolveJarvisTopUps(selectedPlan, request.topUpCodes);
       certificateCompany = await this.companiesRepository.findById(companyId);
       if (!certificateCompany) throw new NotFoundException('Empresa no encontrada.');
+      if (certificateCompany.advisorId && !(certificateCompany.commercialActivity ?? []).some(item => item.kind === 'PAYMENT'))
+        return this.updatePendingJarvisPlan(companyId, request);
       certificateTerm = await this.readJarvisCertificateTerm(certificateCompany.nit, certificateCompany.nextPymeToken);
     }
     await this.dataSource.transaction(async manager => {
@@ -1233,6 +1236,47 @@ export class AdminService {
       if (changingPlan) await recordAdvisorSale(manager, company, plan, `plan-${integration.jarvisDocumentCycle!.id}`);
     });
     if (changingPlan) await this.assignJarvisPlanPackage(companyId);
+    return this.companyCommercialState(companyId);
+  }
+
+  /** Correct the unpaid initial order without activating or assigning documents externally. */
+  private async updatePendingJarvisPlan(companyId: string, request: UpdateIntegrationSubscriptionRequestDto): Promise<UpdateIntegrationSubscriptionResponseDto> {
+    await this.dataSource.transaction(async manager => {
+      const companies = manager.getRepository(Company);
+      const integrations = manager.getRepository(Integration);
+      const company = await companies.findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
+      if (!company) throw new NotFoundException('Empresa no encontrada.');
+      if (!company.advisorId || (company.commercialActivity ?? []).some(item => item.kind === 'PAYMENT'))
+        throw new ConflictException('El pago o el comercial del cliente cambió. Actualiza el cliente antes de cambiar el plan.');
+      const integration = await integrations.findOne({ where: { companyId, provider: IntegrationProvider.JARVIS, active: true }, lock: { mode: 'pessimistic_write' } });
+      if (!integration) throw new NotFoundException('La empresa no tiene integración Jarvis.');
+      const plan = await manager.getRepository(Plan).findOne({ where: { id: request.planId!.trim(), active: true } });
+      if (!plan || plan.provider !== IntegrationProvider.JARVIS) throw new BadRequestException('Selecciona un plan Jarvis disponible.');
+      const item = advisorSaleItems(plan)[0];
+      // Validate compatibility, but retain the original quantities and prices of the selected top-ups.
+      resolveJarvisTopUps(plan, (integration.commercialTopUps ?? []).map(topUp => topUp.code));
+      const sales = manager.getRepository(AdvisorSale);
+      const initialPlans = await sales.find({ where: { companyId, provider: IntegrationProvider.JARVIS, kind: 'PLAN', commissionStage: 'INITIAL' } });
+      if (initialPlans.length > 1 || initialPlans.some(sale => sale.paidAt || sale.advisorId !== company.advisorId))
+        throw new ConflictException('Revisa los pagos y planes registrados del cliente antes de modificar su pedido inicial.');
+      if (initialPlans.length) {
+        const sale = initialPlans[0];
+        Object.assign(sale, { productCode: plan.code, productName: plan.name, priceCop: item.priceCop.toFixed(2),
+          commissionClass: item.commissionClass, commissionRate: item.commissionRate.toFixed(2), commissionCop: commissionCop(item.priceCop, item.commissionRate) });
+        await sales.save(sale);
+      } else await recordAdvisorSale(manager, company, plan, 'initial-JARVIS');
+      integration.plan = plan;
+      integration.planId = plan.id;
+      integration.pendingInitialDocuments = plan.documentLimit === null ? 0 : plan.documentLimit + 1;
+      if (!integration.jarvisDocumentCycle) startJarvisDocumentCycle(integration);
+      if (plan.commercialTerms) {
+        company.jarvisModules = validateJarvisModules(plan.commercialTerms.modules);
+        company.billingMonths = plan.commercialTerms.billingMonths;
+        company.billingCycle = company.billingMonths === 12 ? 'ANNUAL' : company.billingMonths === 1 ? 'MONTHLY' : null;
+      }
+      await companies.save(company);
+      await integrations.save(integration);
+    });
     return this.companyCommercialState(companyId);
   }
 

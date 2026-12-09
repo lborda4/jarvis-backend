@@ -43,7 +43,7 @@ function setup() {
   });
   const apply = (id: string, codes = ['documents_100']) => applyJarvisTopUp(db as never, 'company', { operationId: id, topUpCodes: codes }, assign);
   const current = () => ({ ...integration, plan, company }) as unknown as Integration;
-  return { apply, assign, current, company, plan, mutate: (fields: Partial<Integration>) => Object.assign(integration, fields) };
+  return { apply, assign, current, company, plan, db, mutate: (fields: Partial<Integration>) => Object.assign(integration, fields) };
 }
 
 it('acumula compras sucesivas en la empresa sin cambiar el plan, el inicio, el período ni el consumo', async () => {
@@ -80,6 +80,32 @@ it('incluye el paquete inicial pendiente una sola vez y no lo acredita dos veces
   await apply('following-operation1', ['documents_10']);
   expect(assign).toHaveBeenLastCalledWith(10);
   expect(jarvisDocumentLimit(current())).toBe(160);
+});
+
+it('asigna la recarga de 250 comprada al crear sin token y no registra una segunda venta al vincularla', async () => {
+  const f = setup();
+  Object.assign(f.company, { advisorId: 'advisor' });
+  f.mutate({ pendingInitialDocuments: 51, commercialTopUps: [{ code: 'documents_250', name: 'Recarga 250 documentos', kind: 'DOCUMENTS', units: 250, priceCop: 300000 }] });
+  // El mock no permite insertar AdvisorSale: cualquier cobro duplicado hace fallar la prueba.
+  const result = await f.apply('initial-selected-250', ['documents_250']);
+  expect(result.status).toBe('APPLIED');
+  expect(f.assign).toHaveBeenCalledWith(301);
+  expect(jarvisDocumentLimit(f.current())).toBe(300);
+  expect(f.current().pendingInitialDocuments).toBe(0);
+  await f.apply('initial-selected-250', ['documents_250']);
+  expect(f.assign).toHaveBeenCalledTimes(1);
+});
+
+it('la asignación del paquete inicial incluye las recargas del pedido aunque la solicitud venga sin códigos', async () => {
+  const f = setup();
+  Object.assign(f.company, { advisorId: 'advisor' });
+  f.mutate({ pendingInitialDocuments: 51, jarvisDocumentCycle: { id: 'initial-cycle', startedAt: '2026-01-01T12:00:00Z' }, commercialTopUps: [{ code: 'documents_250', name: 'Recarga 250 documentos', kind: 'DOCUMENTS', units: 250, priceCop: 300000 }] });
+  const run = () => applyJarvisTopUp(f.db as never, 'company', { operationId: 'initial-base-operation', topUpCodes: [] }, f.assign, 'initial-cycle');
+  await run();
+  expect(f.assign).toHaveBeenCalledWith(301);
+  expect(jarvisDocumentLimit(f.current())).toBe(300);
+  await run();
+  expect(f.assign).toHaveBeenCalledTimes(1);
 });
 
 it('un rechazo confirmado no suma crédito y devuelve el mismo resultado al reintentar', async () => {

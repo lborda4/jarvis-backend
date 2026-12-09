@@ -31,7 +31,8 @@ export async function applyJarvisTopUp(db: DataSource, companyId: string, reques
     const operations = integration.topUpOperations ?? [];
     const existing = operations.find(item => item.id === request.operationId);
     if (existing) {
-      if (existing.topUps.map(item => item.code).sort().join(',') !== [...request.topUpCodes].sort().join(','))
+      const requested = [...request.topUpCodes].sort().join(',');
+      if ((existing.requestedTopUpCodes ?? existing.topUps.map(item => item.code)).slice().sort().join(',') !== requested && existing.topUps.map(item => item.code).sort().join(',') !== requested)
         throw new ConflictException('Este identificador ya corresponde a otra recarga.');
       // FAILED also requires a new operation: retries of the same request always return the saved result.
       return existing;
@@ -50,15 +51,21 @@ export async function applyJarvisTopUp(db: DataSource, companyId: string, reques
     const period = jarvisSubscriptionPeriod(integration);
     if (integration.subscriptionStatus !== SubscriptionStatus.ACTIVE || period.expired || period.notStarted)
       throw new BadRequestException('La suscripción debe estar activa y vigente para recargar.');
-    const topUps = resolveJarvisTopUps(plan, request.topUpCodes);
+    const requestedTopUps = resolveJarvisTopUps(plan, request.topUpCodes);
+    // Activar el paquete inicial debe conservar todas las recargas ya vendidas en ese pedido.
+    const initialTopUps = integration.pendingInitialDocuments > 0
+      ? (integration.commercialTopUps ?? []).filter(item => item.kind === 'DOCUMENTS') : [];
+    const initialCodes = new Set(initialTopUps.map(item => item.code));
+    const billableTopUps = requestedTopUps.filter(item => !initialCodes.has(item.code));
+    const topUps = [...initialTopUps, ...billableTopUps];
     if ((basePackageCycleId || topUps.some(item => item.kind === 'DOCUMENTS')) && !company.nextPymeToken?.trim())
       throw new BadRequestException('Configura el token de NextPyme de la empresa antes de recargar documentos.');
-    const next: JarvisTopUpOperation = { id: request.operationId, topUps, periodStart: period.key, status: 'PROCESSING', createdAt: new Date().toISOString(),
+    const next: JarvisTopUpOperation = { id: request.operationId, topUps, requestedTopUpCodes: [...request.topUpCodes], periodStart: period.key, status: 'PROCESSING', createdAt: new Date().toISOString(),
       cycleId: integration.jarvisDocumentCycle?.id,
       initialDocuments: basePackageCycleId || topUps.some(item => item.kind === 'DOCUMENTS') ? integration.pendingInitialDocuments ?? 0 : 0 };
     integration.topUpOperations = [...operations, next];
-    await recordAdvisorSale(manager, company, plan, `topup-${next.id}`, { plan: false, topUps, activation: 'PROCESSING' });
-    tracksAdvisorSale = Boolean(company.advisorId && topUps.length);
+    await recordAdvisorSale(manager, company, plan, `topup-${next.id}`, { plan: false, topUps: billableTopUps, activation: 'PROCESSING' });
+    tracksAdvisorSale = Boolean(company.advisorId && billableTopUps.length);
     // Save only this field: never overwrite a plan or credentials from a concurrent operation.
     await repository.update(integration.id, { topUpOperations: integration.topUpOperations });
     send = true;

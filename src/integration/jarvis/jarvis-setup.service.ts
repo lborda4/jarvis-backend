@@ -382,11 +382,11 @@ export class JarvisSetupService {
       );
     }
 
-    if (!Number.isFinite(fromNumber) || fromNumber < 1) {
+    if (!Number.isSafeInteger(fromNumber) || fromNumber < 1) {
       throw new BadRequestException('El número Desde es inválido.');
     }
 
-    if (!Number.isFinite(toNumber) || toNumber < fromNumber) {
+    if (!Number.isSafeInteger(toNumber) || toNumber < fromNumber) {
       throw new BadRequestException('El número Hasta es inválido.');
     }
 
@@ -468,6 +468,24 @@ export class JarvisSetupService {
       ? dianRange?.technical_key?.trim() || requestedTechnicalKey
       : undefined;
 
+    const resolutionKey = request.kind === JarvisResolutionKind.DEBIT_NOTE ? 'debit_note'
+      : request.kind === JarvisResolutionKind.CREDIT_NOTE ? 'credit_note'
+        : request.kind === JarvisResolutionKind.SUPPORT_CREDIT_NOTE ? 'support_credit_note'
+          : request.kind === JarvisResolutionKind.SUPPORT_DOCUMENT ? 'support_document' : 'electronic_invoice';
+    const previous = existing.resolutions?.[resolutionKey];
+    const sameResolution = previous?.prefix === prefix && previous.formNumber === resolvedResolution;
+    const nextConsecutive = request.nextConsecutive !== undefined
+      ? request.nextConsecutive
+      : sameResolution ? previous.nextConsecutive ?? resolvedFrom : resolvedFrom;
+    if (!Number.isSafeInteger(resolvedFrom) || resolvedFrom < 1 ||
+      !Number.isSafeInteger(resolvedTo) || resolvedTo < resolvedFrom) {
+      throw new BadRequestException('El rango autorizado de la resolución es inválido.');
+    }
+    if (typeof nextConsecutive !== 'number' || !Number.isSafeInteger(nextConsecutive) ||
+      nextConsecutive < resolvedFrom || nextConsecutive > resolvedTo) {
+      throw new BadRequestException(`El consecutivo debe ser un número entero entre ${resolvedFrom} y ${resolvedTo}.`);
+    }
+
     if (!technicalKey && request.kind === JarvisResolutionKind.ELECTRONIC_INVOICE) {
       throw new BadRequestException(
         'Configure la clave técnica de la empresa en Admin o elija un rango de factura que la traiga.',
@@ -520,7 +538,7 @@ export class JarvisSetupService {
       prefix,
       fromNumber: resolvedFrom,
       toNumber: resolvedTo,
-      nextConsecutive: resolvedFrom,
+      nextConsecutive,
       requestType: request.requestType?.trim() || null,
       year: request.year?.trim() || resolvedResolutionDate.slice(0, 4),
       authorizedAt: resolvedResolutionDate,
@@ -1057,7 +1075,7 @@ export class JarvisSetupService {
       dateFrom: local.dateFrom ?? remoteMapped?.dateFrom ?? null,
       dateTo: local.dateTo ?? remoteMapped?.dateTo ?? null,
       prefix: local.prefix,
-      fromNumber: consecutive ?? local.fromNumber,
+      fromNumber: local.fromNumber,
       toNumber: local.toNumber,
       nextConsecutive: consecutive ?? local.nextConsecutive ?? local.fromNumber,
       documentTypeLabel:

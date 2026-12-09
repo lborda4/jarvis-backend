@@ -108,6 +108,12 @@ export class SaveJarvisResolutionRequestDto {
   @ApiProperty({ example: 10000 })
   toNumber: number;
 
+  @ApiPropertyOptional({
+    example: 248,
+    description: 'Próximo consecutivo a emitir, dentro del rango autorizado. Se conserva en la base de datos de Jarvis.',
+  })
+  nextConsecutive?: number;
+
   @ApiPropertyOptional({ example: 'AUTORIZACIÓN' })
   requestType?: string;
 

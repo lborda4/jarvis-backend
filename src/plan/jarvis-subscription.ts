@@ -22,6 +22,7 @@ export interface JarvisTopUpOperation {
   status: 'PROCESSING' | 'APPLIED' | 'FAILED' | 'UNCERTAIN';
   topUps: JarvisTopUp[];
   initialDocuments?: number;
+  requestedTopUpCodes?: string[];
   cycleId?: string;
 }
 
