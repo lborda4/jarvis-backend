@@ -29,9 +29,9 @@ export class SaveJarvisCredentialsRequestDto {
   trade_name?: string;
 
   @ApiProperty({
-    enum: JarvisTaxRegime,
-    example: JarvisTaxRegime.COMMON,
-    description: 'Tipo de régimen tributario.',
+    enum: [JarvisTaxRegime.VAT_RESPONSIBLE, JarvisTaxRegime.VAT_NON_RESPONSIBLE],
+    example: JarvisTaxRegime.VAT_RESPONSIBLE,
+    description: 'Código de type_regimes de NextPyme: 48 responsable de IVA, 49 no responsable.',
   })
   tax_regime: JarvisTaxRegime;
 

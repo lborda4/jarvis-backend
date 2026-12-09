@@ -52,9 +52,6 @@ const DEFAULT_TAX_RESPONSIBILITY = 'R-99-PN';
 /** Bogotá, D.C. — mismo fallback que NextPymeMasterCatalogService. */
 const DEFAULT_MUNICIPALITY_ID = 149;
 
-/** No Responsable de IVA — id de la tabla maestra type_regime (pedido explícito). */
-const DEFAULT_TYPE_REGIME_ID = 2;
-
 function parseCatalogId(value?: number | string | null): number | null {
   const parsed =
     typeof value === 'string' ? Number.parseInt(value, 10) : value;
@@ -145,7 +142,7 @@ export class JarvisTercerosService {
       trimmedCompanyId,
       search,
     );
-    let regimeNames = new Map<number, string>();
+    let regimeNames = new Map<string, string>();
     try {
       regimeNames = await this.getTypeRegimeNameMap(trimmedCompanyId);
     } catch {
@@ -154,7 +151,7 @@ export class JarvisTercerosService {
 
     return {
       items: items.map((item) =>
-        this.toDto(item, regimeNames.get(item.typeRegimeId ?? 0) ?? null),
+        this.toDto(item, regimeNames.get('code:' + item.taxRegime) ?? regimeNames.get('id:' + item.typeRegimeId) ?? null),
       ),
       total: items.length,
     };
@@ -213,16 +210,11 @@ export class JarvisTercerosService {
       throw new BadRequestException('El tipo de persona no es válido.');
     }
 
-    const taxRegime = request.tax_regime;
-    if (taxRegime && !VALID_TAX_REGIMES.has(taxRegime)) {
+    if (request.tax_regime && !VALID_TAX_REGIMES.has(request.tax_regime)) {
       throw new BadRequestException('El régimen tributario no es válido.');
     }
 
-    const taxResponsibility =
-      request.tax_responsibility?.trim() || DEFAULT_TAX_RESPONSIBILITY;
     const municipalityId = parseCatalogId(request.municipality_id);
-    const typeRegimeId =
-      parseCatalogId(request.type_regime_id) ?? DEFAULT_TYPE_REGIME_ID;
 
     const existing =
       await this.jarvisTercerosRepository.findByCompanyAndDocument(
@@ -237,6 +229,7 @@ export class JarvisTercerosService {
       );
     }
 
+    const { taxRegime, typeRegimeId, taxResponsibility } = await this.resolveTaxSelection(request, trimmedCompanyId);
     let paymentMethodId = target?.paymentMethodId ?? null;
     if (request.payment_method_id !== undefined) {
       if (!Number.isSafeInteger(request.payment_method_id) || request.payment_method_id < 1)
@@ -358,6 +351,7 @@ export class JarvisTercerosService {
     const trimmedCompanyId = this.requireCompanyId(companyId);
     const integration = await this.requireJarvisIntegration(trimmedCompanyId);
 
+    const defaults = await this.resolveTaxSelection({}, trimmedCompanyId);
     let created = 0;
     let skipped = 0;
     const documentIdsToResume: string[] = [];
@@ -402,13 +396,13 @@ export class JarvisTercerosService {
           checkDigit: null,
           name,
           entityType: null,
-          taxRegime: null,
-          taxResponsibility: DEFAULT_TAX_RESPONSIBILITY,
+          taxRegime: defaults.taxRegime,
+          taxResponsibility: defaults.taxResponsibility,
           email: supplier.email?.trim() || null,
           phone: null,
           address: null,
           municipalityId: DEFAULT_MUNICIPALITY_ID,
-          typeRegimeId: DEFAULT_TYPE_REGIME_ID,
+          typeRegimeId: defaults.typeRegimeId,
         }),
       );
 
@@ -520,13 +514,32 @@ export class JarvisTercerosService {
     );
   }
 
-  private async getTypeRegimeNameMap(companyId: string): Promise<Map<number, string>> {
+  private async getTypeRegimeNameMap(companyId: string): Promise<Map<string, string>> {
     const rows = await this.nextPymeMasterCatalogService.getTypeRegimes(companyId);
     return new Map(
       rows
         .filter((row) => row.name)
-        .map((row) => [row.id, row.name] as const),
+        .flatMap((row) => [['id:' + row.id, row.name], ['code:' + row.code, row.name]] as [string, string][]),
     );
+  }
+
+  private async resolveTaxSelection(request: Pick<CreateJarvisTerceroRequestDto, 'tax_regime' | 'type_regime_id' | 'tax_responsibility'>, companyId: string) {
+    const [regimes, liabilities] = await Promise.all([
+      this.nextPymeMasterCatalogService.getTypeRegimes(companyId),
+      this.nextPymeMasterCatalogService.getTypeLiabilities(companyId),
+    ]);
+    const code = request.tax_regime?.trim();
+    const legacyId = parseCatalogId(request.type_regime_id);
+    const regime = ['48', '49'].includes(code ?? '')
+      ? regimes.find(row => String(row.code).trim() === code)
+      : legacyId ? regimes.find(row => row.id === legacyId)
+      : regimes.find(row => String(row.code).trim() === (code && code !== JarvisTaxRegime.SIMPLIFIED ? '48' : '49'));
+    const liabilityCode = request.tax_responsibility?.trim().toUpperCase() || DEFAULT_TAX_RESPONSIBILITY;
+    const liability = liabilities.find(row => String(row.code).trim().toUpperCase() === liabilityCode);
+    if (!regime || !['48', '49'].includes(String(regime.code).trim()))
+      throw new BadRequestException('Selecciona un régimen disponible en la tabla maestra de NextPyme.');
+    if (!liability) throw new BadRequestException('Selecciona una responsabilidad disponible en la tabla maestra de NextPyme.');
+    return { taxRegime: String(regime.code).trim() as JarvisTaxRegime, typeRegimeId: regime.id, taxResponsibility: String(liability.code).trim() };
   }
 
   private toDto(

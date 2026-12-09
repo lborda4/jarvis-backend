@@ -2,6 +2,25 @@ import { SHARED_DEMO_COMPANY_ID, SHARED_DEMO_TOKEN } from '../../advisor/shared-
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { JarvisTercerosService } from './jarvis-terceros.service';
 import { JarvisDocumentType } from './enums/jarvis-document-type.enum';
+import { JarvisTaxRegime } from './enums/jarvis-tax-regime.enum';
+
+describe('códigos tributarios de la tabla maestra', () => {
+  const request = { document_type: JarvisDocumentType.NIT, document_number: '900123456', name: 'Cliente', tax_regime: JarvisTaxRegime.VAT_NON_RESPONSIBLE, tax_responsibility: 'O-13', type_regime_id: 1 };
+  it('conserva el código seleccionado aunque el ID antiguo no corresponda y guarda el ID real consultado', async () => {
+    const { service, nextPymeMasterCatalogService, jarvisTercerosRepository } = buildService({ save: jest.fn(async entity => ({ ...entity, id: 'new', createdAt: new Date(), updatedAt: new Date() })) });
+    nextPymeMasterCatalogService.getTypeRegimes.mockResolvedValue([{ id: 82, code: '49', name: 'No responsable' }]);
+    const result = await service.create(request, 'company-1');
+    expect(result.tercero).toMatchObject({ tax_regime: '49', type_regime_id: 82, tax_responsibility: 'O-13' });
+    expect(jarvisTercerosRepository.save).toHaveBeenCalledWith(expect.objectContaining({ taxRegime: '49', typeRegimeId: 82, taxResponsibility: 'O-13' }));
+  });
+  it.each(['regime', 'liability'])('rechaza un %s ausente de la tabla maestra antes de guardar', async kind => {
+    const { service, nextPymeMasterCatalogService, jarvisTercerosRepository } = buildService({});
+    if (kind === 'regime') nextPymeMasterCatalogService.getTypeRegimes.mockResolvedValue([]);
+    else nextPymeMasterCatalogService.getTypeLiabilities.mockResolvedValue([]);
+    await expect(service.create(request, 'company-1')).rejects.toThrow('tabla maestra');
+    expect(jarvisTercerosRepository.save).not.toHaveBeenCalled();
+  });
+});
 
 function buildService(overrides: {
   findByIdAndCompany?: jest.Mock;
@@ -47,9 +66,9 @@ function buildService(overrides: {
       overrides.resolveSiblingsForSupplier ?? jest.fn().mockResolvedValue(undefined),
   };
   const nextPymeMasterCatalogService = {
-    getTypeLiabilities: jest.fn().mockResolvedValue([]),
+    getTypeLiabilities: jest.fn().mockResolvedValue([{ id: 117, code: 'R-99-PN', name: 'No responsable' }, { id: 7, code: 'O-13', name: 'Gran contribuyente' }]),
     getMunicipalities: jest.fn().mockResolvedValue([]),
-    getTypeRegimes: jest.fn().mockResolvedValue([]),
+    getTypeRegimes: jest.fn().mockResolvedValue([{ id: 1, code: '48', name: 'Responsable de IVA' }, { id: 2, code: '49', name: 'No responsable de IVA' }]),
   };
   const companiesRepository = {
     findByNit: overrides.findCompanyByNit ?? jest.fn().mockResolvedValue(null),
@@ -76,6 +95,7 @@ function buildService(overrides: {
     electronicDocumentsRepository,
     jarvisDocumentPreparationService,
     companiesRepository,
+    nextPymeMasterCatalogService,
   };
 }
 

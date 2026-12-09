@@ -5,6 +5,22 @@ import { JarvisResolutionKind } from './enums/jarvis-resolution-kind.enum';
 import { BadGatewayException } from '@nestjs/common';
 
 import { JarvisInvoiceSendService } from './jarvis-invoice-send.service';
+import { JarvisSupportDocumentSendService } from './jarvis-support-document-send.service';
+import { ElectronicDocumentType } from '../../electronic-document/enums/electronic-document-type.enum';
+
+it('resuelve los códigos del proveedor del soporte antes de emitir, sin tomar la responsabilidad del emisor', async () => {
+  const stop = new Error('stop-before-provider');
+  const catalog = { resolveRegimeId: jest.fn().mockResolvedValue(82), resolveLiabilityId: jest.fn().mockResolvedValue(707), resolveCurrencyId: jest.fn().mockRejectedValue(stop) };
+  const service = new JarvisSupportDocumentSendService({} as never,
+    { requireById: jest.fn().mockResolvedValue({ electronicDocumentType: ElectronicDocumentType.SUPPORT_DOCUMENT, payload: { supplier: { documentNumber: '900123456', documentType: 'NIT' }, invoice: { issueDate: '2026-09-16', currency: 'COP' } } }) } as never,
+    { findByCompanyAndProvider: jest.fn().mockResolvedValue({ credentials: { tax_responsibility: 'R-99-PN', vat_regime: 'vat_responsible' } }) } as never,
+    { findByCompanyAndDocument: jest.fn().mockResolvedValue({ taxRegime: '49', typeRegimeId: 1, taxResponsibility: 'O-13', municipalityId: 149 }) } as never,
+    { findById: jest.fn().mockResolvedValue({ name: 'Emisor' }) } as never,
+    { withJarvisQuotaLock: jest.fn(), assertCanCreateDocuments: jest.fn() } as never, {} as never, catalog as never, {} as never);
+  await expect(service.sendSupportDocument({ documentId: 'doc' } as never, 'company-1')).rejects.toBe(stop);
+  expect(catalog.resolveRegimeId).toHaveBeenCalledWith('49', 'company-1');
+  expect(catalog.resolveLiabilityId).toHaveBeenCalledWith('O-13', 'company-1');
+});
 
 beforeEach(() => { jest.mocked(creditUnlimitedNote).mockClear(); jest.useFakeTimers({ now: new Date('2026-09-16T17:00:00Z') }); });
 afterEach(() => { jest.useRealTimers(); });
@@ -240,6 +256,20 @@ describe('JarvisInvoiceSendService token de la empresa', () => {
       identification_number: 901335977, type_regime_id: 2, type_liability_id: 7,
       type_organization_id: 1,
     });
+  });
+
+  it.each([
+    [JarvisResolutionKind.ELECTRONIC_INVOICE, 'createInvoice'],
+    [JarvisResolutionKind.CREDIT_NOTE, 'createCreditNote'],
+    [JarvisResolutionKind.DEBIT_NOTE, 'createDebitNote'],
+  ] as const)('resuelve el código guardado al ID actual de NextPyme en %s', async (kind, method) => {
+    const { service, request, client, catalog } = setup('company-token', { name: 'Cliente', documentNumber: '901335977', municipalityId: 149, taxRegime: '49', typeRegimeId: 1, taxResponsibility: 'O-13' });
+    catalog.resolveRegimeId.mockResolvedValue(82);
+    catalog.resolveLiabilityId.mockResolvedValue(707);
+    await service.createAndSendInvoice({ ...request, ...(kind === JarvisResolutionKind.ELECTRONIC_INVOICE ? {} : { billingReference: { number: 'FV1', uuid: 'a'.repeat(96), issueDate: '2026-09-15' }, discrepancyResponseCode: 1, discrepancyResponseDescription: 'Corrección' }) }, 'company-1', kind);
+    expect(catalog.resolveRegimeId).toHaveBeenCalledWith('49', 'company-1');
+    expect(catalog.resolveLiabilityId).toHaveBeenCalledWith('O-13', 'company-1');
+    expect(client[method].mock.calls[0][0].customer).toMatchObject({ type_regime_id: 82, type_liability_id: 707 });
   });
 
   it.each([

@@ -311,8 +311,9 @@ export class JarvisInvoiceSendService {
         : tercero.taxRegime
           ? JarvisVatRegime.RESPONSIBLE
           : JarvisVatRegime.NON_RESPONSIBLE;
-    const regimeId =
-      tercero.typeRegimeId ??
+    const regimeId = ['48', '49'].includes(tercero.taxRegime ?? '')
+      ? await this.nextPymeMasterCatalogService.resolveRegimeId(tercero.taxRegime, companyId)
+      : tercero.typeRegimeId ??
       (await this.nextPymeMasterCatalogService.resolveRegimeId(
         terceroVatRegime ?? JarvisVatRegime.RESPONSIBLE,
         companyId,

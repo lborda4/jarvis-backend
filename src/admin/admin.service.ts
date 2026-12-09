@@ -353,7 +353,8 @@ export class AdminService {
       throw new NotFoundException('Cliente no encontrado en la cartera del asesor.');
     const integration = company.integrations?.find(item => item.active && item.provider === IntegrationProvider.JARVIS)
       ?? company.integrations?.find(item => item.active && item.provider === IntegrationProvider.SIIGO);
-    return { hasNextPymeToken: Boolean(company.nextPymeToken?.trim()),
+    const token = company.nextPymeToken?.trim();
+    return { hasNextPymeToken: Boolean(token), nextPymeTokenHint: token ? `**${token.length > 4 ? token.slice(-4) : ''}` : null,
       idSoftware: this.credentialField(integration?.credentials, 'id_software', 'idSoftware') };
   }
 

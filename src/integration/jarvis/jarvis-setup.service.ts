@@ -95,8 +95,10 @@ export class JarvisSetupService {
     if ((rawIcaRate != null && typeof rawIcaRate !== 'number' && typeof rawIcaRate !== 'string') || !Number.isFinite(ica_rate) || ica_rate < 0) {
       throw new BadRequestException('La tarifa de ICA debe ser un número mayor o igual a cero.');
     }
-    const tax_regime = request.tax_regime;
-    const vat_regime = request.vat_regime;
+    const tax_regime = [JarvisTaxRegime.VAT_RESPONSIBLE, JarvisTaxRegime.VAT_NON_RESPONSIBLE].includes(request.tax_regime)
+      ? request.tax_regime : request.vat_regime === JarvisVatRegime.NON_RESPONSIBLE
+        ? JarvisTaxRegime.VAT_NON_RESPONSIBLE : JarvisTaxRegime.VAT_RESPONSIBLE;
+    const vat_regime = tax_regime === JarvisTaxRegime.VAT_NON_RESPONSIBLE ? JarvisVatRegime.NON_RESPONSIBLE : JarvisVatRegime.RESPONSIBLE;
     const tax_responsibility = request.tax_responsibility;
     const country = request.country?.trim();
     const department = request.department?.trim();
@@ -116,13 +118,13 @@ export class JarvisSetupService {
       throw new BadRequestException('La razón social es obligatoria.');
     }
 
-    if (!tax_regime || !VALID_TAX_REGIMES.has(tax_regime)) {
+    if (!request.tax_regime || !VALID_TAX_REGIMES.has(request.tax_regime)) {
       throw new BadRequestException(
         'Debe seleccionar un tipo de régimen válido.',
       );
     }
 
-    if (!vat_regime || !VALID_VAT_REGIMES.has(vat_regime)) {
+    if (!request.vat_regime || !VALID_VAT_REGIMES.has(request.vat_regime)) {
       throw new BadRequestException(
         'Debe seleccionar un régimen de IVA válido.',
       );
@@ -169,6 +171,14 @@ export class JarvisSetupService {
       throw new BadRequestException('El teléfono es obligatorio.');
     }
 
+    const [regimes, liabilities] = await Promise.all([
+      this.nextPymeMasterCatalogService.getTypeRegimes(trimmedCompanyId),
+      this.nextPymeMasterCatalogService.getTypeLiabilities(trimmedCompanyId),
+    ]);
+    if (!regimes.some(row => String(row.code).trim() === tax_regime))
+      throw new BadRequestException('Selecciona un régimen disponible en la tabla maestra de NextPyme.');
+    if (!liabilities.some(row => String(row.code).trim() === tax_responsibility))
+      throw new BadRequestException('Selecciona una responsabilidad disponible en la tabla maestra de NextPyme.');
     const configured_at = new Date().toISOString();
     const existing = await this.integrationsRepository.findByCompanyAndProvider(
       trimmedCompanyId,

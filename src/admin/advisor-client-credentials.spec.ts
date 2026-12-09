@@ -18,8 +18,17 @@ function setup() {
 it('exposes only credential status and the software ID to the assigned advisor', async () => {
   const f = setup();
   const result = await f.service.advisorClientCredentials('client', 'owner');
-  expect(result).toEqual({ hasNextPymeToken: true, idSoftware: 'old-id' });
+  expect(result).toEqual({ hasNextPymeToken: true, nextPymeTokenHint: '**oken', idSoftware: 'old-id' });
   expect(JSON.stringify(result)).not.toContain('private-existing-token');
+});
+it.each([
+  ['secret-1234', '**1234'], [' secret-ABCD ', '**ABCD'], ['1234', '**'], ['12', '**'], ['', null], [null, null],
+])('devuelve solo la terminación enmascarada del token (%s)', async (token, hint) => {
+  const f = setup(); f.company.nextPymeToken = token;
+  const result = await f.service.advisorClientCredentials('client', 'owner');
+  expect(result.nextPymeTokenHint).toBe(hint);
+  expect(result).not.toHaveProperty('nextPymeToken');
+  if (token?.trim()) expect(JSON.stringify(result)).not.toContain(`"${token.trim()}"`);
 });
 it('rejects other advisors and demo companies before writing or calling NextPyme', async () => {
   const f = setup();

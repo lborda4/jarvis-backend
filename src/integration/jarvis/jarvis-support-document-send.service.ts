@@ -399,7 +399,7 @@ export class JarvisSupportDocumentSendService {
       ));
     const liabilityId =
       await this.nextPymeMasterCatalogService.resolveLiabilityId(
-        credentials.tax_responsibility ??
+        tercero.taxResponsibility?.trim() || credentials.tax_responsibility ||
           JarvisTaxResponsibility.NOT_APPLICABLE,
         companyId,
       );
@@ -409,8 +409,9 @@ export class JarvisSupportDocumentSendService {
         : tercero.taxRegime
           ? JarvisVatRegime.RESPONSIBLE
           : credentials.vat_regime;
-    const regimeId =
-      tercero.typeRegimeId ??
+    const regimeId = ['48', '49'].includes(tercero.taxRegime ?? '')
+      ? await this.nextPymeMasterCatalogService.resolveRegimeId(tercero.taxRegime, companyId)
+      : tercero.typeRegimeId ??
       (await this.nextPymeMasterCatalogService.resolveRegimeId(
         terceroVatRegime ?? JarvisVatRegime.RESPONSIBLE,
         companyId,

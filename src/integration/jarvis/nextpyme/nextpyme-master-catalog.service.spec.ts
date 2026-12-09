@@ -1,6 +1,31 @@
 import { NextPymeMasterCatalogService } from './nextpyme-master-catalog.service';
 
 describe('NextPyme company catalogs', () => {
+  it('consulta type_regimes y solo devuelve los códigos 48/49 con los IDs reales del catálogo', async () => {
+    const { service, client } = setup();
+    client.fetchMasterTable.mockResolvedValue([{ id: 81, code: '48', name: 'Responsable de IVA' }, { id: 82, code: '49', name: 'No responsable de IVA' }, { id: 3, code: 'common', name: 'Otro' }] as never);
+    expect((await service.getTypeRegimes('a')).map(row => row.code)).toEqual(['48', '49']);
+    expect(client.fetchMasterTable).toHaveBeenCalledWith('type_regimes', 'token-a');
+    expect(await service.resolveRegimeId('49', 'a')).toBe(82);
+    expect(await service.resolveRegimeId('48', 'a')).toBe(81);
+    await expect(service.resolveRegimeId('149', 'a')).rejects.toThrow('código de régimen');
+  });
+  it('acepta el nombre anterior de la tabla cuando NextPyme no soporta el plural', async () => {
+    const { service, client } = setup();
+    client.fetchMasterTable.mockImplementation(async table => {
+      if (table === 'type_regimes') throw new Error('Tabla no disponible');
+      return [{ id: 82, code: '49', name: 'No responsable de IVA' }] as never;
+    });
+    expect(await service.resolveRegimeId('49', 'a')).toBe(82);
+    expect(client.fetchMasterTable).toHaveBeenCalledWith('type_regime', 'token-a');
+  });
+  it('resuelve responsabilidad por su código y rechaza códigos ajenos sin usar un ID por defecto', async () => {
+    const { service, client } = setup();
+    client.fetchMasterTable.mockResolvedValue([{ id: 707, code: 'O-13', name: 'Gran contribuyente' }, { id: 917, code: 'R-99-PN', name: 'No responsable' }] as never);
+    expect(await service.resolveLiabilityId('O-13', 'a')).toBe(707);
+    await expect(service.resolveLiabilityId('O-999', 'a')).rejects.toThrow('responsabilidad tributaria');
+    expect(client.fetchMasterTable).toHaveBeenCalledWith('type_liabilities', 'token-a');
+  });
   it('consulta deducciones de ley por empresa y excluye tipos eliminados o inactivos', async () => {
     const { service, client } = setup();
     client.fetchMasterTable.mockResolvedValue([{ id: 31, name: 'Salud', code: '3' }, { id: 32, name: 'Inactivo', state: false }, { id: 33, name: 'Eliminado', deleted_at: '2026-01-01' }]);

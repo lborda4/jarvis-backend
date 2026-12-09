@@ -272,18 +272,17 @@ export class NextPymeMasterCatalogService {
   }
 
   async getTypeRegimes(companyId?: string): Promise<NextPymeMasterRow[]> {
-    const rows = await this.getTable(
-      'type_regime',
-      await this.requireCompanyToken(companyId),
-    );
-    if (rows.length > 0) {
-      return rows;
+    const token = await this.requireCompanyToken(companyId);
+    let lastError: unknown;
+    for (const table of ['type_regimes', 'type_regime']) {
+      try {
+        const rows = (await this.getTable(table, token))
+          .filter(row => ['48', '49'].includes(String(row.code).trim()));
+        if (rows.length) return rows;
+      } catch (error) { lastError = error; }
     }
-
-    return this.getTable(
-      'type_regimes',
-      await this.requireCompanyToken(companyId),
-    );
+    if (lastError) throw lastError;
+    return [];
   }
 
   async resolveMunicipalityId(
@@ -352,10 +351,11 @@ export class NextPymeMasterCatalogService {
       }
     }
 
-    const fallback = liabilities.find(
+    const fallback = !needle && liabilities.find(
       (item) => this.normalizeText(item.code) === 'r99pn',
     );
-    return fallback?.id ?? 117;
+    if (fallback) return fallback.id;
+    throw new ServiceUnavailableException('No se pudo identificar la responsabilidad tributaria en la tabla maestra de NextPyme.');
   }
 
   async resolveRegimeId(
@@ -368,7 +368,7 @@ export class NextPymeMasterCatalogService {
     if (
       needle.includes('nonvat') ||
       needle.includes('noresponsable') ||
-      needle.includes('49')
+      needle === '49'
     ) {
       const nonResponsible = regimes.find(
         (item) =>
@@ -381,13 +381,16 @@ export class NextPymeMasterCatalogService {
       throw new ServiceUnavailableException('No se pudo identificar el régimen no responsable de IVA en el catálogo de emisión.');
     }
 
+    if (needle && !['48', 'vatresponsible', 'responsabledeiva'].includes(needle))
+      throw new ServiceUnavailableException('El código de régimen no existe en la tabla maestra de NextPyme.');
     const responsible = regimes.find(
       (item) =>
         this.normalizeText(item.code) === '48' ||
         (this.normalizeText(item.name).includes('responsabledeiva') && !this.normalizeText(item.name).includes('noresponsable')),
     );
 
-    return responsible?.id ?? 1;
+    if (responsible) return responsible.id;
+    throw new ServiceUnavailableException('No se pudo identificar el régimen responsable de IVA en el catálogo de emisión.');
   }
 
   private async getTable(

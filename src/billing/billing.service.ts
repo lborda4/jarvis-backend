@@ -12,7 +12,9 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
-import { DataSource, MoreThan } from 'typeorm';
+import { DataSource, In, MoreThan } from 'typeorm';
+import { AdvisorSale } from '../advisor/advisor-sale.entity';
+import { initialBillingPurchases } from './initial-billing-purchases';
 import { Company } from '../company/entities/company.entity';
 import { Integration } from '../integration/entities/integration.entity';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
@@ -264,6 +266,11 @@ export class BillingService {
       (item) => item.provider === IntegrationProvider.JARVIS,
     );
     if (jarvis) jarvis.company = company;
+    const initialSales = await this.db.getRepository(AdvisorSale).find({
+      where: { companyId, operationKey: In(['initial-JARVIS', 'initial-SIIGO']) },
+      select: { id: true, operationKey: true, provider: true, kind: true, productCode: true, productName: true, priceCop: true, createdAt: true, paidAt: true },
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
     return {
       company: { id: company.id, name: company.name, isDemo: company.isDemo },
       snapshot,
@@ -277,6 +284,7 @@ export class BillingService {
           : [],
       bankTransfer: BILLING_BANK_TRANSFER,
       checkoutAvailable: this.checkoutGateway.available && !company.isDemo,
+      initialPurchases: initialBillingPurchases(initialSales),
       previousPayments: (company.commercialActivity ?? [])
         .filter((item) => item.kind === 'PAYMENT')
         .map((item) => ({

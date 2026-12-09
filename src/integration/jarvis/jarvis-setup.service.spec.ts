@@ -52,6 +52,8 @@ function buildService(overrides: {
       overrides.putConfigResolution ?? jest.fn().mockResolvedValue({}),
   };
   const nextPymeMasterCatalogService = {
+    getTypeRegimes: jest.fn().mockResolvedValue([{ id: 81, code: '48', name: 'Responsable de IVA' }, { id: 82, code: '49', name: 'No responsable de IVA' }]),
+    getTypeLiabilities: jest.fn().mockResolvedValue(Object.values(JarvisTaxResponsibility).map((code, index) => ({ id: index + 200, code, name: code }))),
     getSupportDocumentTypeId: jest.fn().mockReturnValue(11),
     getElectronicInvoiceTypeId: jest.fn().mockReturnValue(1),
     invalidateResolutionsCache: jest.fn(),
@@ -203,6 +205,23 @@ describe('JarvisSetupService.saveCredentials — identidad del contribuyente', (
     expect(saved.ica_rate).toBe(7.66);
     expect(normalizeJarvisCredentials(saved).ica_rate).toBe(7.66);
     expect(normalizeJarvisCredentials({}).ica_rate).toBe(0);
+  });
+  it.each([JarvisTaxRegime.VAT_RESPONSIBLE, JarvisTaxRegime.VAT_NON_RESPONSIBLE])('guarda el código %s de la tabla maestra y lo devuelve al reabrir', async code => {
+    const { service, integrationsRepository, nextPymeMasterCatalogService } = buildService({});
+    await service.saveCredentials({ ...request, tax_regime: code }, 'company-1');
+    const saved = integrationsRepository.save.mock.calls[0][0];
+    expect(saved.credentials.tax_regime).toBe(code);
+    expect(saved.credentials.vat_regime).toBe(code === '49' ? 'non_vat_responsible' : 'vat_responsible');
+    expect(saved.credentials.tax_responsibility).toBe('R-99-PN');
+    expect(normalizeJarvisCredentials(saved.credentials).tax_regime).toBe(code);
+    expect(nextPymeMasterCatalogService.getTypeRegimes).toHaveBeenCalledWith('company-1');
+    expect(nextPymeMasterCatalogService.getTypeLiabilities).toHaveBeenCalledWith('company-1');
+  });
+  it('no guarda códigos que no existen en la tabla maestra de la empresa', async () => {
+    const { service, integrationsRepository, nextPymeMasterCatalogService } = buildService({});
+    nextPymeMasterCatalogService.getTypeRegimes.mockResolvedValue([]);
+    await expect(service.saveCredentials({ ...request, tax_regime: JarvisTaxRegime.VAT_NON_RESPONSIBLE }, 'company-1')).rejects.toThrow('tabla maestra');
+    expect(integrationsRepository.save).not.toHaveBeenCalled();
   });
   it.each([-1, NaN, Infinity, 'inválido', true, [], {}])('rechaza tarifa ICA inválida %j sin guardar', async ica_rate => {
     const { service, integrationsRepository } = buildService({});

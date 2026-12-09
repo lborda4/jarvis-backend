@@ -4,6 +4,7 @@ import { UnconfiguredBillingCheckoutGateway } from './billing-checkout.gateway';
 import { Company } from '../company/entities/company.entity';
 import { Integration } from '../integration/entities/integration.entity';
 import { Plan } from '../plan/entities/plan.entity';
+import { AdvisorSale } from '../advisor/advisor-sale.entity';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 import { isSubscriptionMutation } from '../plan/subscription-access';
 const companyId = '10000000-0000-4000-8000-000000000001',
@@ -65,6 +66,7 @@ function setup() {
     commercialTopUps: [],
   };
   const rows: any[] = [];
+  const initialSales = { find: jest.fn(async (): Promise<any[]> => []) };
   const companies = {
     findOne: jest.fn(async ({ where }) =>
       where.id === companyId ? company : null,
@@ -118,6 +120,8 @@ function setup() {
           ? integrations
           : entity === Plan
             ? plans
+            : entity === AdvisorSale
+              ? initialSales
             : entity === BillingOrder
               ? orders
               : null,
@@ -146,7 +150,7 @@ function setup() {
     topUpCodes: ['documents_10'],
     snapshot: billingSnapshot(company, [integration]),
   });
-  return { service, company, plan, payroll, integration, rows, orders, input };
+  return { service, company, plan, payroll, integration, rows, orders, input, initialSales };
 }
 it('uses catalog prices and authenticated company while keeping saved purchases unpaid', async () => {
   const f = setup();
@@ -272,6 +276,37 @@ it('accepts jsonb key ordering and scopes pagination without exposing operationa
   const overview = await f.service.overview(companyId);
   expect(JSON.stringify(overview)).not.toContain('secret');
   expect(overview.checkoutAvailable).toBe(false);
+});
+it('incluye el pedido inicial con su recarga y consulta únicamente las ventas de la empresa autenticada', async () => {
+  const f = setup();
+  const sale = { id: 'plan-sale', operationKey: 'initial-JARVIS', provider: 'JARVIS', kind: 'PLAN', productCode: 'initial', productName: 'Inscripción de 50 documentos', priceCop: '139900.00', createdAt: new Date('2026-01-01T15:00:00Z'), paidAt: null, commissionCop: 'secret-commission', paidBy: 'private-admin' };
+  f.initialSales.find.mockResolvedValueOnce([sale, { ...sale, id: 'topup-sale', kind: 'TOP_UP', productCode: 'documents_250', productName: 'Recarga de 250 documentos', priceCop: '200000.00' }]);
+  const overview = await f.service.overview(companyId);
+  expect(f.initialSales.find).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ companyId }) }));
+  expect(overview.initialPurchases).toEqual([{
+    id: 'initial-JARVIS', provider: 'JARVIS', createdAt: '2026-01-01T15:00:00.000Z', paymentStatus: 'UNPAID', amountCents: 33990000,
+    items: [
+      { id: 'plan-sale', kind: 'PLAN', code: 'initial', name: 'Inscripción de 50 documentos', amountCents: 13990000 },
+      { id: 'topup-sale', kind: 'TOP_UP', code: 'documents_250', name: 'Recarga de 250 documentos', amountCents: 20000000 },
+    ],
+  }]);
+  expect(JSON.stringify(overview.initialPurchases)).not.toMatch(/commission|paidBy|private-admin|secret/);
+  expect(f.rows).toEqual([]);
+  expect(f.company.commercialActivity).toEqual([]);
+});
+it.each([
+  [null, null, 'UNPAID'],
+  [new Date(), null, 'PARTIALLY_PAID'],
+  [new Date(), new Date(), 'PAID'],
+])('conserva el estado real de pago del plan y la recarga inicial (%s, %s)', async (planPaid, topUpPaid, status) => {
+  const f = setup();
+  const sale = { id: 'initial', operationKey: 'initial-JARVIS', provider: 'JARVIS', kind: 'PLAN', productCode: 'original', productName: 'Nombre y precio originales', priceCop: '123.45', createdAt: new Date(), paidAt: planPaid };
+  f.initialSales.find.mockResolvedValueOnce([sale, { ...sale, id: 'topup', kind: 'TOP_UP', paidAt: topUpPaid }, { ...sale, id: 'later', operationKey: 'billing-later' }]);
+  f.plan.commercialTerms.priceCop = 999999;
+  const overview = await f.service.overview(companyId);
+  expect(overview.initialPurchases).toHaveLength(1);
+  expect(overview.initialPurchases[0]).toMatchObject({ paymentStatus: status, amountCents: 24690 });
+  expect(overview.initialPurchases[0].items).toHaveLength(2);
 });
 it('allows billing routes while a subscription is inactive and still blocks document mutations', () => {
   for (const path of [
