@@ -4,6 +4,8 @@ import { DataSource } from 'typeorm';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../../auth/interfaces/jwt-payload.interface';
 import { getAuthenticatedCompanyId } from '../../auth/helpers/authenticated-company.helper';
+import { JarvisDraftNumberingService } from './jarvis-draft-numbering.service';
+import { JarvisResolutionKind } from './enums/jarvis-resolution-kind.enum';
 
 const KINDS = ['ELECTRONIC_INVOICE', 'SUPPORT_DOCUMENT', 'CREDIT_NOTE', 'DEBIT_NOTE', 'SUPPORT_CREDIT_NOTE'];
 export class SaveInvoiceDraftDto {
@@ -13,7 +15,7 @@ export class SaveInvoiceDraftDto {
 
 @Controller('integrations/jarvis/drafts')
 export class JarvisInvoiceDraftsController {
-  constructor(private readonly source: DataSource) {}
+  constructor(private readonly source: DataSource, private readonly numbering: JarvisDraftNumberingService) {}
 
   private kind(value: string) {
     if (!KINDS.includes(value)) throw new BadRequestException('Tipo de borrador invalido.');
@@ -38,6 +40,7 @@ export class JarvisInvoiceDraftsController {
     if (!draft) throw new NotFoundException('Borrador no encontrado.');
     if (draft.attachment) draft.state = { ...draft.state, attachment: draft.attachment };
     delete draft.attachment;
+    draft.numbering = await this.numbering.find(getAuthenticatedCompanyId(user), draft.documentKind, id);
     return { draft };
   }
 
@@ -62,6 +65,7 @@ export class JarvisInvoiceDraftsController {
           AND (jarvis_invoice_drafts.state ? 'importDelivery' OR COALESCE(EXCLUDED.state->>'importSource','')='sales-excel-v1'))
       RETURNING id`, [id, getAuthenticatedCompanyId(user), kind, state]);
     if (!draft) throw new NotFoundException('Borrador no encontrado.');
+    draft.numbering = await this.numbering.reserve(getAuthenticatedCompanyId(user), kind as JarvisResolutionKind, id);
     return { draft };
   }
 
@@ -101,12 +105,14 @@ export class JarvisInvoiceDraftsController {
   @Delete(':id')
   async remove(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     const [deleted] = await this.source.query(`WITH deleted AS (DELETE FROM jarvis_invoice_drafts WHERE id=$1 AND company_id=$2
+      AND NOT EXISTS (SELECT 1 FROM jarvis_document_number_reservations WHERE draft_id=$1 AND status IN ('SENDING','UNCERTAIN'))
       AND NOT (document_kind='ELECTRONIC_INVOICE' AND COALESCE(state->>'importSource','')='sales-excel-v1' AND state ? 'importDelivery')
       RETURNING id) SELECT id FROM deleted`, [id, getAuthenticatedCompanyId(user)]);
     if (!deleted) {
       const [protectedDraft] = await this.source.query(`SELECT id FROM jarvis_invoice_drafts
-        WHERE id=$1 AND company_id=$2 AND document_kind='ELECTRONIC_INVOICE'
-          AND state->>'importSource'='sales-excel-v1' AND state ? 'importDelivery'`, [id, getAuthenticatedCompanyId(user)]);
+        WHERE id=$1 AND company_id=$2 AND ((document_kind='ELECTRONIC_INVOICE'
+          AND state->>'importSource'='sales-excel-v1' AND state ? 'importDelivery')
+          OR EXISTS (SELECT 1 FROM jarvis_document_number_reservations WHERE draft_id=$1 AND status IN ('SENDING','UNCERTAIN')))`, [id, getAuthenticatedCompanyId(user)]);
       if (protectedDraft) throw new ConflictException('El borrador está protegido por un envío. Revisa el historial.');
     }
     return { deleted: true };

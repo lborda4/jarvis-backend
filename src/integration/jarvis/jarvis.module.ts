@@ -12,6 +12,7 @@ import { ResendMailService } from '../../auth/services/resend-mail.service';
 import { JarvisSellersController } from './jarvis-sellers.controller';
 import { JarvisInvoiceAttachmentsController } from './jarvis-invoice-attachments.controller';
 import { JarvisInvoiceDraftsController } from './jarvis-invoice-drafts.controller';
+import { JarvisDraftNumberingService } from './jarvis-draft-numbering.service';
 import { JarvisDashboardService } from './jarvis-dashboard.service';
 import { JarvisRadianEvent } from './entities/jarvis-radian-event.entity';
 import { JarvisRadianEventsRepository } from './repositories/jarvis-radian-events.repository';
@@ -58,6 +59,7 @@ import { JarvisTercerosRepository } from './repositories/jarvis-terceros.reposit
   ],
   controllers: [InvoiceAppearanceController, JarvisReportsController, JarvisController, JarvisSellersController, JarvisInvoiceDraftsController, JarvisInvoiceAttachmentsController, PayrollController, PayrollPayslipsController],
   providers: [
+    JarvisDraftNumberingService,
     SharedDemoTransport,
     InvoiceAppearanceService,
     JarvisReportsService,

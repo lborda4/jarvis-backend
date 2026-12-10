@@ -4,8 +4,20 @@ import { JarvisInvoiceDraftsController } from './jarvis-invoice-drafts.controlle
 const user = { companyId: 'company-1' } as AuthenticatedUser;
 function setup() {
   const query = jest.fn().mockResolvedValue([{ id: 'draft-1' }]);
-  return { query, controller: new JarvisInvoiceDraftsController({ query } as never) };
+  const numbering = { reserve: jest.fn(), find: jest.fn() };
+  return { query, numbering, controller: new JarvisInvoiceDraftsController({ query } as never, numbering as never) };
 }
+
+it('abrir cinco veces solo lee el consecutivo del mismo borrador', async () => {
+  const { query, numbering, controller } = setup();
+  const reserved = { prefix: 'FE', number: 5, formNumber: 'resolution', status: 'RESERVED' };
+  query.mockResolvedValue([{ id: 'draft-1', documentKind: 'ELECTRONIC_INVOICE', state: {} }]);
+  numbering.find.mockResolvedValue(reserved);
+  for (let open = 0; open < 5; open++) expect((await controller.get(user, 'draft-1')).draft.numbering).toEqual(reserved);
+  expect(numbering.find).toHaveBeenCalledTimes(5);
+  expect(numbering.reserve).not.toHaveBeenCalled();
+  expect(query.mock.calls.every(([sql]) => sql.trim().startsWith('SELECT'))).toBe(true);
+});
 it('persists incomplete drafts without requiring an invoice sender', async () => {
   const { controller, query } = setup();
   const state = { selectedCustomer: null, lines: [], notes: 'Pendiente' };

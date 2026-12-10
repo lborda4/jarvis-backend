@@ -6,6 +6,7 @@ import { parseInvoiceRadianStatus, type InvoiceRadianStatus } from './nextpyme-r
 import { parseJarvisCertificateTerm, type JarvisCertificateTerm } from '../../../plan/jarvis-certificate-term';
 import { parseRadianEventResult, type RadianEventResult } from './nextpyme-radian-result';
 import { extractNextPymeInvoiceXml } from './nextpyme-invoice-xml.helper';
+import { JarvisDianRejectionException } from '../helpers/jarvis-dian-rejection.exception';
 import {
   BadGatewayException,
   Injectable,
@@ -232,6 +233,7 @@ export interface NextPymeInvoiceCreatePayload {
 }
 
 export interface NextPymeSendEmailPayload {
+  annexes?: Array<{ document: string; extension: string }>;
   prefix: string;
   number: string;
   base64graphicrepresentation?: string;
@@ -992,6 +994,11 @@ export class NextPymeApiClient {
         'El prefijo y el número del documento son obligatorios para enviar el correo.',
       );
     }
+    if (payload.annexes !== undefined && (!Array.isArray(payload.annexes) || payload.annexes.some(annex =>
+      !annex || typeof annex.document !== 'string' || !annex.document.trim() ||
+      typeof annex.extension !== 'string' || !/^[a-z0-9]{1,10}$/i.test(annex.extension.trim())))) {
+      throw new BadGatewayException('Los anexos del correo deben incluir el documento en base64 y su extensión.');
+    }
     const body: NextPymeSendEmailPayload = {
       prefix,
       number,
@@ -1009,6 +1016,9 @@ export class NextPymeApiClient {
       ...(payload.email_cc_list?.length
         ? { email_cc_list: payload.email_cc_list }
         : {}),
+      ...(payload.annexes?.length ? { annexes: payload.annexes.map(annex => ({
+        document: annex.document.trim(), extension: annex.extension.trim().toLowerCase(),
+      })) } : {}),
     };
     try {
       console.log('[send-email] antes del servicio', {
@@ -1147,7 +1157,7 @@ export class NextPymeApiClient {
           }): ${reason}`,
         );
 
-        throw new BadGatewayException(
+        throw new JarvisDianRejectionException(
           `La DIAN rechazó ${documentLabelForErrors}: ${reason}`,
         );
       }

@@ -5,6 +5,7 @@ import { JarvisResolutionKind } from './enums/jarvis-resolution-kind.enum';
 import { BadGatewayException } from '@nestjs/common';
 
 import { JarvisInvoiceSendService } from './jarvis-invoice-send.service';
+import { JarvisDianRejectionException } from './helpers/jarvis-dian-rejection.exception';
 import { JarvisSupportDocumentSendService } from './jarvis-support-document-send.service';
 import { ElectronicDocumentType } from '../../electronic-document/enums/electronic-document-type.enum';
 
@@ -79,22 +80,64 @@ function setup(
       return Promise.resolve(null);
     }),
   };
+  const draftNumbering = { lastReserved: jest.fn().mockResolvedValue(0), claim: jest.fn().mockResolvedValue({ prefix: 'FVJ', number: 1, formNumber: '18764113677438', status: 'SENDING' }), complete: jest.fn(), fail: jest.fn() };
   const findThirdParty = jest.fn().mockResolvedValue(tercero);
   const service = new JarvisInvoiceSendService(
     dataSource as never,
     integrations as never,
     { findByCompanyAndDocument: findThirdParty } as never,
     companies as never, issuerClient as never, catalog as never, numbering as never, history as never,
-    siigoNumbering as never, invoicePdf as never, plans as never,
+    siigoNumbering as never, invoicePdf as never, plans as never, draftNumbering as never,
   );
   const request = {
     issueDate: '2026-09-16', customerDocumentType: 'NIT', customerIdentification: '901335977',
     items: [{ description: 'Servicio', quantity: 1, unitValue: 250000, code: '01' }],
   };
-  return { service, request, client: issuerClient, catalog, companies, numbering, history, integrations, siigoNumbering, invoicePdf, plans, dataSource, findThirdParty };
+  return { draftNumbering, service, request, client: issuerClient, catalog, companies, numbering, history, integrations, siigoNumbering, invoicePdf, plans, dataSource, findThirdParty };
 }
 
 describe('JarvisInvoiceSendService token de la empresa', () => {
+  it('emite el consecutivo reservado aunque haya documentos posteriores enviados', async () => {
+    const { service, request, client, history, numbering, draftNumbering } = setup();
+    history.lastIssuedNumber.mockResolvedValue(5);
+    draftNumbering.claim.mockResolvedValue({ prefix: 'FVJ', number: 2, formNumber: '18764113677438', status: 'SENDING' });
+    const draftId = '11111111-1111-4111-8111-111111111111';
+    await service.createAndSendInvoice({ ...request, draftId }, 'company-1');
+    expect(client.createInvoice.mock.calls[0][0]).toMatchObject({ prefix: 'FVJ', number: 2 });
+    expect(numbering.allocateResolutionNumber).not.toHaveBeenCalled();
+    expect(draftNumbering.claim).toHaveBeenCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, draftId);
+    expect(draftNumbering.complete).toHaveBeenCalled();
+  });
+
+  it('el envío directo salta los cuatro consecutivos de borradores aunque el contador esté desactualizado', async () => {
+    const { service, request, client, draftNumbering } = setup();
+    draftNumbering.lastReserved.mockResolvedValue(4);
+    await service.createAndSendInvoice(request, 'company-1');
+    expect(client.createInvoice.mock.calls[0][0].number).toBe(5);
+  });
+
+  it('no reemite un borrador reservado por otro envío', async () => {
+    const { service, request, client, draftNumbering } = setup();
+    draftNumbering.claim.mockRejectedValue(new Error('Envío por confirmar'));
+    await expect(service.createAndSendInvoice({ ...request, draftId: '11111111-1111-4111-8111-111111111111' }, 'company-1')).rejects.toThrow('Envío por confirmar');
+    expect(client.createInvoice).not.toHaveBeenCalled();
+  });
+
+  it('marca incierta la reserva si NextPyme no confirma la respuesta', async () => {
+    const { service, request, client, draftNumbering } = setup();
+    client.createInvoice.mockRejectedValue(new Error('timeout'));
+    const draftId = '11111111-1111-4111-8111-111111111111';
+    await expect(service.createAndSendInvoice({ ...request, draftId }, 'company-1')).rejects.toThrow('timeout');
+    expect(draftNumbering.fail).toHaveBeenCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, draftId, true);
+  });
+
+  it('permite corregir el mismo borrador cuando la DIAN confirma un rechazo', async () => {
+    const { service, request, client, draftNumbering } = setup();
+    client.createInvoice.mockRejectedValue(new JarvisDianRejectionException('La DIAN rechazó el documento.'));
+    const draftId = '11111111-1111-4111-8111-111111111111';
+    await expect(service.createAndSendInvoice({ ...request, draftId }, 'company-1')).rejects.toThrow('rechazó');
+    expect(draftNumbering.fail).toHaveBeenCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, draftId, false);
+  });
   it.each([0, 7])('consulta y conserva la sucursal %s seleccionada al emitir', async branch => {
     const { service, request, findThirdParty, history } = setup();
     await service.createAndSendInvoice({ ...request, customerBranchCode: branch }, 'company-1');

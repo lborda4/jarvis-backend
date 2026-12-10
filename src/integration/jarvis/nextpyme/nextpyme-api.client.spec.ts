@@ -297,6 +297,23 @@ describe('NextPymeApiClient.createInvoice', () => {
 });
 
 describe('NextPymeApiClient.sendDocumentEmail', () => {
+  it('envía varios anexos en el mismo reenvío con el contrato document y extension', async () => {
+    const { client, httpService } = buildClient();
+    httpService.post.mockReturnValue(of({ status: 200, data: { success: true } }));
+    await client.sendDocumentEmail({ prefix: 'FE', number: '1', alternate_email: 'cliente@example.com', annexes: [
+      { document: 'JVBERi0=', extension: 'PDF' }, { document: 'iVBORw0KGgo=', extension: 'png' },
+    ] }, 'company-token');
+    expect(httpService.post).toHaveBeenCalledWith('https://nextpyme.example/send-email', expect.objectContaining({
+      annexes: [{ document: 'JVBERi0=', extension: 'pdf' }, { document: 'iVBORw0KGgo=', extension: 'png' }],
+    }), expect.any(Object));
+    expect(httpService.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([null, {}, [{ document: '', extension: 'pdf' }], [{ document: 'JVBERi0=', extension: '../pdf' }]])('rechaza anexos inválidos antes de contactar a NextPyme: %j', async annexes => {
+    const { client, httpService } = buildClient();
+    await expect(client.sendDocumentEmail({ prefix: 'FE', number: '1', annexes } as never, 'token')).rejects.toThrow('anexos');
+    expect(httpService.post).not.toHaveBeenCalled();
+  });
   it('reports a mail connection failure without implying that issuance prevents resending', async () => {
     const { client, httpService } = buildClient();
     httpService.post.mockReturnValue(throwError(() => ({ isAxiosError: true, code: 'ECONNRESET' })));

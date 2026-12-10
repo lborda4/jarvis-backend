@@ -17,7 +17,7 @@ integration('reserva de factura importada en PostgreSQL (rollback)', () => {
       if (!company) throw new Error('Se requiere una empresa para la prueba.');
       const user = { companyId: company.id } as AuthenticatedUser;
       const other = { companyId: randomUUID() } as AuthenticatedUser;
-      const controller = new JarvisInvoiceDraftsController({ query: (sql: string, params?: unknown[]) => runner.query(sql, params) } as never);
+      const controller = new JarvisInvoiceDraftsController({ query: (sql: string, params?: unknown[]) => runner.query(sql, params) } as never, { reserve: async () => undefined, find: async () => undefined } as never);
       const id = randomUUID();
       const state = { importSource: 'sales-excel-v1', importReference: 'test', lines: [] };
       await controller.save(user, id, { documentKind: 'ELECTRONIC_INVOICE', state });

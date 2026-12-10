@@ -8,6 +8,7 @@ import { buildJarvisDocumentEmail, type JarvisDocumentEmailData } from './helper
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -51,6 +52,8 @@ import {
 import { JarvisInvoiceHistoryService } from './jarvis-invoice-history.service';
 import { JarvisInvoicePdfService } from './jarvis-invoice-pdf.service';
 import { JarvisSetupService } from './jarvis-setup.service';
+import { JarvisDraftNumberingService } from './jarvis-draft-numbering.service';
+import { JarvisDianRejectionException } from './helpers/jarvis-dian-rejection.exception';
 import { NextPymeApiClient } from './nextpyme/nextpyme-api.client';
 import { NextPymeMasterCatalogService } from './nextpyme/nextpyme-master-catalog.service';
 
@@ -86,6 +89,7 @@ export class JarvisInvoiceSendService {
     private readonly siigoCreditNoteNumberingService: SiigoCreditNoteNumberingService,
     private readonly invoicePdf: JarvisInvoicePdfService,
     private readonly planSubscriptionService: PlanSubscriptionService,
+    private readonly draftNumbering: JarvisDraftNumberingService,
   ) {}
 
   async createAndSendInvoice(
@@ -97,6 +101,8 @@ export class JarvisInvoiceSendService {
   }
 
   private async performCreateAndSendInvoice(request: CreateJarvisInvoiceRequestDto, companyId: string, kind: JarvisResolutionKind): Promise<CreateJarvisInvoiceResponseDto> {
+    if (request.draftId !== undefined && (typeof request.draftId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.draftId)))
+      throw new BadRequestException('El identificador del borrador no es válido.');
     const isDebitNote = kind === JarvisResolutionKind.DEBIT_NOTE;
     const isSupportCreditNote = kind === JarvisResolutionKind.SUPPORT_CREDIT_NOTE;
     const isNote =
@@ -400,12 +406,19 @@ export class JarvisInvoiceSendService {
       : undefined;
 
     const resolutionLockKey = `jarvis-resolution:${companyId}:${kind}`;
+    let reservedDraft = false;
+    let providerAttempted = false;
 
     try {
       const numbering = await withPostgresAdvisoryLock(
         this.dataSource,
         resolutionLockKey,
         async () => {
+          if (request.draftId) {
+            const reserved = await this.draftNumbering.claim(companyId, kind, request.draftId);
+            reservedDraft = true;
+            return reserved;
+          }
           const allocated = explicitCreditNumber
             ? {
                 number: request.number!,
@@ -424,9 +437,10 @@ export class JarvisInvoiceSendService {
                 );
 
           const lastIssued = await this.invoiceHistory.lastIssuedNumber(companyId, kind, allocated.prefix);
-          if (explicitCreditNumber && allocated.number <= lastIssued)
+          const lastReserved = await this.draftNumbering.lastReserved(companyId, kind, allocated.prefix);
+          if (explicitCreditNumber && allocated.number <= Math.max(lastIssued, lastReserved))
             throw new BadRequestException('El consecutivo indicado ya fue utilizado en este prefijo. Usa un número mayor al último enviado.');
-          if (!explicitCreditNumber) allocated.number = Math.max(allocated.number, lastIssued + 1);
+          if (!explicitCreditNumber) allocated.number = Math.max(allocated.number, lastIssued + 1, lastReserved + 1);
           if (!Number.isSafeInteger(allocated.number) || allocated.number < 1 ||
               ('toNumber' in allocated && typeof allocated.toNumber === 'number' && allocated.number > allocated.toNumber))
             throw new BadRequestException('Se agotó el rango de numeración del prefijo. Revisa la resolución configurada.');
@@ -648,6 +662,7 @@ export class JarvisInvoiceSendService {
 
           const { customer, ...supportPayload } = payload;
           const { invoice_lines, ...creditPayload } = payload;
+          providerAttempted = true;
           const created = await (isDebitNote
             ? this.nextPymeApiClient.createDebitNote((() => {
                 const {
@@ -738,6 +753,10 @@ export class JarvisInvoiceSendService {
             createdConsecutive,
           );
           const createdCufe = readNextPymeCreatedUniqueCode(created);
+          if (request.draftId) {
+            try { await this.draftNumbering.complete(companyId, kind, request.draftId); }
+            catch (reservationError) { this.logger.error('No se pudo confirmar la reserva del documento aceptado ' + createdConsecutive, reservationError); }
+          }
 
           const noteDocumentCredit = isNote
             ? await creditUnlimitedNote(this.dataSource, this.nextPymeApiClient, companyId,
@@ -757,6 +776,10 @@ export class JarvisInvoiceSendService {
             });
           } catch (historyError) {
             this.logger.error('No se pudo registrar la factura aceptada ' + createdConsecutive, historyError);
+          }
+          if (request.draftId && historyId) {
+            try { await this.draftNumbering.complete(companyId, kind, request.draftId, historyId); }
+            catch (reservationError) { this.logger.error('No se pudo vincular el historial de la reserva aceptada ' + createdConsecutive, reservationError); }
           }
 
           if (!explicitCreditNumber && createdNumber !== numbering.number) {
@@ -825,6 +848,10 @@ export class JarvisInvoiceSendService {
             },
           };
     } catch (error) {
+      if (reservedDraft && request.draftId) {
+        try { await this.draftNumbering.fail(companyId, kind, request.draftId, providerAttempted && !(error instanceof JarvisDianRejectionException)); }
+        catch (reservationError) { this.logger.error('No se pudo actualizar el estado de la reserva del borrador.', reservationError); }
+      }
       this.logger.error(
         `[companyId=${companyId}] Error al enviar ${documentLabel} a NextPyme`,
         error instanceof Error ? error.stack : String(error),
@@ -832,6 +859,7 @@ export class JarvisInvoiceSendService {
 
       if (
         error instanceof BadRequestException ||
+        error instanceof ConflictException ||
         error instanceof BadGatewayException ||
         error instanceof NotFoundException ||
         error instanceof ServiceUnavailableException

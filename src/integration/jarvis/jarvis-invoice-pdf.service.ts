@@ -1,4 +1,3 @@
-import { ResendMailService } from '../../auth/services/resend-mail.service';
 import { SHARED_DEMO_COMPANY_ID } from '../../advisor/shared-demo.constants';
 import { normalizeInvoiceAppearance } from './pdf/invoice-appearance';
 import { BadRequestException, BadGatewayException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -65,7 +64,6 @@ export class JarvisInvoicePdfService {
     private readonly nextPyme: NextPymeApiClient,
     private readonly logos: IntegrationLogoService,
     private readonly integrations: IntegrationsRepository,
-    private readonly mail?: ResendMailService,
   ) {}
 
   async sendEmail(companyId: string, id: string, request: { recipientEmail?: string; additionalEmails?: string[]; message?: string; includeAttachment?: boolean }) {
@@ -98,7 +96,7 @@ export class JarvisInvoicePdfService {
     if (extras.some(email => typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))) {
       throw new BadRequestException('Revisa los correos adicionales.');
     }
-    const invoice = await this.traceEmailStep(trace, 'consultar-documento', () => this.invoices.findOne({ where: { companyId, id }, ...(request.includeAttachment ? { select: { id: true, prefix: true, number: true, cufe: true, documentKind: true, invoiceXml: true, sourceRequest: true } } : {}) }));
+    const invoice = await this.traceEmailStep(trace, 'consultar-documento', () => this.invoices.findOne({ where: { companyId, id }, select: { id: true, prefix: true, number: true, cufe: true, documentKind: true, sourceRequest: true } }));
     if (!invoice) throw new NotFoundException('No se encontró el documento.');
     const data = await this.traceEmailStep(trace, 'consultar-datos-pdf', () => this.getData(companyId, id));
     const recipient = request.recipientEmail === undefined ? data.buyer.email : request.recipientEmail;
@@ -123,25 +121,17 @@ export class JarvisInvoicePdfService {
     if (html) {
       template.html_body += `<table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:760px;margin:0 auto;border-collapse:collapse;font-family:Arial,sans-serif;"><tr><td style="padding:4px 12px;font-size:12px;"><p style="margin:0;">${html}</p></td></tr></table>`;
     }
-    if (request.includeAttachment) {
-      const attachment = invoice.sourceRequest?.attachment;
-      if (!attachment?.dataBase64) throw new BadRequestException('El documento no tiene un archivo adjunto guardado.');
-      // The shared demo must never send real emails, including via Resend.
-      if (companyId !== SHARED_DEMO_COMPANY_ID) {
-        const xml = invoice.invoiceXml || (invoice.cufe ? await this.nextPyme.getInvoiceXmlByCufe(invoice.cufe, company.nextPymeToken) : null);
-        if (!xml) throw new BadGatewayException('No se pudo recuperar el XML. El correo no fue enviado.');
-        const filename = (data.invoiceNumber || invoice.number).replace(/[^a-zA-Z0-9_-]/g, '') || 'documento';
-        const sent = await this.mail?.sendDocumentWithAttachments(emails, {
-          subject: 'Documento electrónico ' + (data.invoiceNumber || invoice.number),
-          html: [template.html_header, template.html_body, template.html_footer].join('').replace('PDF y XML incluidos en el ZIP adjunto.', 'PDF y XML incluidos como archivos adjuntos.'),
-          text: 'Documento electrónico ' + (data.invoiceNumber || invoice.number) + '. Incluye PDF, XML y el archivo adjunto. ' + message,
-        }, [
-          { filename: filename + '.pdf', content: graphic },
-          { filename: filename + '.xml', content: Buffer.from(xml, 'utf8').toString('base64') },
-          { filename: attachment.name, content: attachment.dataBase64 },
-        ], 'document-email-' + trace.requestId);
-        if (!sent) throw new BadGatewayException('No se pudo enviar el correo con el archivo adjunto. Inténtalo nuevamente desde la factura.');
-      }
+    const attachment = request.includeAttachment === false ? undefined : invoice.sourceRequest?.attachment;
+    if (request.includeAttachment && !attachment?.dataBase64) throw new BadRequestException('El documento no tiene un archivo adjunto guardado.');
+    const annexes: Array<{ document: string; extension: string }> = [];
+    if (attachment) {
+      // Use the MIME type validated on upload, rather than trusting the filename suffix.
+      const extension = ({ 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' })[attachment.mimeType];
+      if (!extension || !attachment.dataBase64?.trim()) throw new BadRequestException('El archivo adjunto guardado no es válido para reenviarlo.');
+      annexes.push({ document: attachment.dataBase64, extension });
+    }
+    // The shared demo must never send real emails.
+    if (companyId === SHARED_DEMO_COMPANY_ID) {
       const delivery = await this.recordEmailDelivery(companyId, id, emails);
       return { success: true, delivery };
     }
@@ -152,6 +142,7 @@ export class JarvisInvoicePdfService {
       email_cc_list: emails.slice(1).map(email => ({ email })),
       send_email_cc_list_as_email_cc: emails.length > 1,
       base64graphicrepresentation: graphic,
+      ...(annexes.length ? { annexes } : {}),
       showacceptrejectbuttons: false,
       ...template,
     }, company.nextPymeToken!));

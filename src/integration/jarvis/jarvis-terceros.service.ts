@@ -13,6 +13,7 @@ import { ElectronicDocumentsRepository } from '../../electronic-document/reposit
 import { normalizeJarvisDocumentNumber } from './helpers/jarvis-document-number.helper';
 import { terceroPaymentMethods } from './helpers/jarvis-tercero-payment-methods.helper';
 import { normalizeCopyEmails } from './helpers/jarvis-copy-emails.helper';
+import { jarvisNitCheckDigit } from './helpers/jarvis-nit-check-digit';
 import { IntegrationProvider } from '../enums/integration-provider.enum';
 import { IntegrationsRepository } from '../repositories/integrations.repository';
 import {
@@ -233,6 +234,8 @@ export class JarvisTercerosService {
     }
 
     const { taxRegime, typeRegimeId, taxResponsibility } = await this.resolveTaxSelection(request, trimmedCompanyId);
+    const checkDigit = await this.resolveCheckDigit(trimmedCompanyId, documentType, documentNumber, request.check_digit,
+      target?.documentType === documentType && target.documentNumber === documentNumber ? target.checkDigit : undefined);
     let paymentMethodId = target?.paymentMethodId ?? null;
     if (request.payment_method_id !== undefined) {
       if (!Number.isSafeInteger(request.payment_method_id) || request.payment_method_id < 1)
@@ -249,7 +252,7 @@ export class JarvisTercerosService {
         documentType,
         documentNumber,
         branchCode,
-        checkDigit: request.check_digit?.trim() || null,
+        checkDigit,
         name,
         entityType: entityType ?? null,
         taxRegime: taxRegime ?? null,
@@ -390,6 +393,10 @@ export class JarvisTercerosService {
         );
 
       if (existing) {
+        if (documentType === JarvisDocumentType.NIT && !existing.checkDigit?.trim()) {
+          existing.checkDigit = await this.resolveCheckDigit(trimmedCompanyId, documentType, documentNumber);
+          await this.jarvisTercerosRepository.save(existing);
+        }
         skipped += 1;
         if (supplier.document_id?.trim()) {
           documentIdsToResume.push(supplier.document_id.trim());
@@ -403,7 +410,7 @@ export class JarvisTercerosService {
           integrationId: integration.id,
           documentType,
           documentNumber,
-          checkDigit: null,
+          checkDigit: await this.resolveCheckDigit(trimmedCompanyId, documentType, documentNumber),
           name,
           entityType: null,
           taxRegime: defaults.taxRegime,
@@ -464,6 +471,26 @@ export class JarvisTercerosService {
       documentNumber,
       companyToken,
     );
+  }
+
+  /** Complete missing NIT digits without overwriting an explicitly supplied or previously saved DV. */
+  private async resolveCheckDigit(companyId: string, documentType: string, documentNumber: string, provided?: string, current?: string | null): Promise<string | null> {
+    const digit = String(provided ?? '').trim();
+    if (digit && !/^[0-9]$/.test(digit)) throw new BadRequestException('El dígito de verificación debe ser un solo número.');
+    if (documentType !== JarvisDocumentType.NIT) return digit || null;
+    const calculated = jarvisNitCheckDigit(documentNumber);
+    if (calculated === null) throw new BadRequestException('El NIT debe contener entre 1 y 15 dígitos, sin incluir el dígito de verificación.');
+    if (digit) return digit;
+    if (current != null && /^[0-9]$/.test(current.trim())) return current.trim();
+    try {
+      const token = await this.resolveCompanyNextPymeToken(companyId);
+      const lookup = await this.nextPymeRutService.lookupDocument(JarvisDocumentType.NIT, documentNumber, token);
+      const found = String(lookup.check_digit ?? '').trim();
+      if (lookup.found && normalizeJarvisDocumentNumber(lookup.document_number) === documentNumber && /^[0-9]$/.test(found)) return found;
+    } catch {
+      // A missing lookup/token must not leave a numeric NIT without its deterministic DV.
+    }
+    return calculated;
   }
 
   /** Credencial exclusiva para consultas de terceros; la demo usa el emisor Jarvis. */

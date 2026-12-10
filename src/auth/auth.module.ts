@@ -5,6 +5,7 @@ import { PassportModule } from '@nestjs/passport';
 import { ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthController } from './auth.controller';
+import { CreationTutorialsController } from './creation-tutorials.controller';
 import { AuthService } from './auth.service';
 import { Advisor } from './entities/advisor.entity';
 import { AdvisorAccountService } from './services/advisor-account.service';
@@ -36,7 +37,7 @@ import { PlanModule } from '../plan/plan.module';
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, CreationTutorialsController],
   providers: [
     AuthService,
     AdvisorAccountService,

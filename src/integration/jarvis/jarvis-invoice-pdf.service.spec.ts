@@ -305,6 +305,58 @@ it('marks shared demo PDFs while keeping the same invoice data service',async()=
 });
 
 describe('reenvío de correo de documentos emitidos', () => {
+  it.each([['application/pdf', 'pdf'], ['image/jpeg', 'jpg'], ['image/png', 'png']])('reenvía el anexo %s mediante NextPyme como %s', async (mimeType, extension) => {
+    const { service, repository, client } = setup();
+    const attachment = { name: 'archivo.nombre.distinto', mimeType, size: 8, dataBase64: 'JVBERi0xLjQ=' };
+    repository.findOne.mockResolvedValue({ prefix: 'NDS', number: 'NDS5', sourceRequest: { attachment } } as never);
+    await service.sendEmail('owner', 'id', { includeAttachment: true, additionalEmails: ['cc@example.com'] });
+    expect(client.sendDocumentEmail).toHaveBeenCalledWith(expect.objectContaining({
+      prefix: 'NDS', number: '5', alternate_email: 'cliente@correo.com',
+      email_cc_list: [{ email: 'cc@example.com' }], base64graphicrepresentation: 'JVBERi0x',
+      annexes: [{ document: attachment.dataBase64, extension }],
+    }), 'owner-token');
+    expect(repository.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { companyId: 'owner', id: 'id' }, select: expect.objectContaining({ sourceRequest: true }) }));
+  });
+
+  it('incluye automáticamente el adjunto guardado al reenviar sin indicar una opción', async () => {
+    const { service, repository, client } = setup();
+    repository.findOne.mockResolvedValue({ prefix: 'FE', number: '1', sourceRequest: { attachment: { mimeType: 'application/pdf', dataBase64: 'JVBERi0=' } } } as never);
+    await service.sendEmail('owner', 'id', {});
+    expect(client.sendDocumentEmail.mock.calls[0][0]).toMatchObject({ annexes: [{ document: 'JVBERi0=', extension: 'pdf' }] });
+  });
+
+  it('usa NextPyme también si se solicita explícitamente omitir el adjunto', async () => {
+    const { service, repository, client } = setup();
+    repository.findOne.mockResolvedValue({ prefix: 'FE', number: '1', sourceRequest: { attachment: { mimeType: 'application/pdf', dataBase64: 'JVBERi0=' } } } as never);
+    await service.sendEmail('owner', 'id', { includeAttachment: false });
+    expect(client.sendDocumentEmail).toHaveBeenCalledTimes(1);
+    expect(client.sendDocumentEmail.mock.calls[0][0]).not.toHaveProperty('annexes');
+  });
+
+  it('mantiene simulados los correos de la demo incluso con anexos', async () => {
+    const { service, repository, client } = setup();
+    repository.findOne.mockResolvedValue({ prefix: 'FE', number: '1', sourceRequest: { attachment: { mimeType: 'application/pdf', dataBase64: 'JVBERi0=' } } } as never);
+    await service.sendEmail(SHARED_DEMO_COMPANY_ID, 'id', { includeAttachment: true });
+    expect(client.sendDocumentEmail).not.toHaveBeenCalled();
+  });
+
+  it('no envía ni registra éxito si falta el anexo solicitado o su contenido es inválido', async () => {
+    const { service, repository, client } = setup();
+    await expect(service.sendEmail('owner', 'id', { includeAttachment: true })).rejects.toThrow('no tiene un archivo adjunto');
+    repository.findOne.mockResolvedValue({ prefix: 'FE', number: '1', sourceRequest: { attachment: { mimeType: 'application/unknown', dataBase64: 'JVBERi0=' } } } as never);
+    await expect(service.sendEmail('owner', 'id', {})).rejects.toThrow('no es válido');
+    expect(client.sendDocumentEmail).not.toHaveBeenCalled();
+    expect(repository.query).not.toHaveBeenCalled();
+  });
+
+  it('no recurre a otro proveedor ni confirma éxito si NextPyme falla al reenviar anexos', async () => {
+    const { service, repository, client } = setup();
+    repository.findOne.mockResolvedValue({ prefix: 'FE', number: '1', sourceRequest: { attachment: { mimeType: 'application/pdf', dataBase64: 'JVBERi0=' } } } as never);
+    client.sendDocumentEmail.mockRejectedValue(new Error('NextPyme no disponible'));
+    await expect(service.sendEmail('owner', 'id', {})).rejects.toThrow('NextPyme no disponible');
+    expect(client.sendDocumentEmail).toHaveBeenCalledTimes(1);
+    expect(repository.query).not.toHaveBeenCalled();
+  });
   it('no provoca otro envio si falla el registro despues de enviar el correo', async () => {
     const { service, repository, client } = setup();
     repository.query.mockRejectedValue(new Error('Base de datos no disponible'));
@@ -337,48 +389,14 @@ describe('reenvío de correo de documentos emitidos', () => {
     const repository = { findOne: jest.fn().mockResolvedValue({ prefix: 'NDS', number: 'NDS5' }), query: jest.fn().mockResolvedValue([]) };
     const companies = { findById: jest.fn().mockResolvedValue({ nextPymeToken: 'owner-token' }) };
     const client = { sendDocumentEmail: jest.fn().mockResolvedValue({ success: true }) };
-    const mail = { sendDocumentWithAttachments: jest.fn().mockResolvedValue(true) };
-    const service = new JarvisInvoicePdfService(repository as never, companies as never, client as never, {} as never, {} as never, mail as never);
+    const service = new JarvisInvoicePdfService(repository as never, companies as never, client as never, {} as never, {} as never);
     jest.spyOn(service, 'getData').mockResolvedValue({ issuer: { name: 'Empresa SAS', documentNumber: '900123456' }, buyer: { email: 'cliente@correo.com', name: 'Cliente' }, invoiceNumber: 'NDS5', issueDate: '2026-10-12', total: 238000, currency: 'COP', documentKind: 'SUPPORT_CREDIT_NOTE' } as never);
-    return { service, repository, client, mail };
+    return { service, repository, client };
   }
-  it('only sends the private stored annex when explicitly confirmed, with PDF and XML in the same email', async () => {
-    const { service, repository, client, mail } = setup();
-    const attachment = { name: 'soporte.pdf', mimeType: 'application/pdf', size: 8, dataBase64: 'JVBERi0xLjQ=' };
-    repository.findOne.mockResolvedValue({ prefix: 'NDS', number: 'NDS5', invoiceXml: '<Invoice/>', sourceRequest: { attachment } } as never);
-    await service.sendEmail('owner', 'id', { includeAttachment: true, additionalEmails: ['cc@example.com'] });
-    expect(repository.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { companyId: 'owner', id: 'id' }, select: expect.objectContaining({ sourceRequest: true, invoiceXml: true }) }));
-    expect(mail.sendDocumentWithAttachments).toHaveBeenCalledWith(['cliente@correo.com', 'cc@example.com'], expect.objectContaining({ html: expect.not.stringContaining('ZIP adjunto') }), [
-      { filename: 'NDS5.pdf', content: 'JVBERi0x' },
-      { filename: 'NDS5.xml', content: Buffer.from('<Invoice/>').toString('base64') },
-      { filename: 'soporte.pdf', content: attachment.dataBase64 },
-    ], expect.any(String));
-    expect(client.sendDocumentEmail).not.toHaveBeenCalled();
-    mail.sendDocumentWithAttachments.mockClear();
-    await service.sendEmail('owner', 'id', { includeAttachment: false });
-    expect(mail.sendDocumentWithAttachments).not.toHaveBeenCalled();
-    expect(client.sendDocumentEmail).toHaveBeenCalledTimes(1);
-  });
-  it('keeps demo emails simulated even when including an annex', async () => {
-    const { service, repository, client, mail } = setup();
-    repository.findOne.mockResolvedValue({ prefix: 'NDS', number: '5', sourceRequest: { attachment: { dataBase64: 'JVBERi0=' } } } as never);
-    await service.sendEmail(SHARED_DEMO_COMPANY_ID, 'id', { includeAttachment: true });
-    expect(mail.sendDocumentWithAttachments).not.toHaveBeenCalled();
-    expect(client.sendDocumentEmail).not.toHaveBeenCalled();
-  });
-  it('does not claim success if the annex is missing or its delivery fails', async () => {
-    const { service, repository, client, mail } = setup();
-    await expect(service.sendEmail('owner', 'id', { includeAttachment: true })).rejects.toThrow('no tiene un archivo adjunto');
-    repository.findOne.mockResolvedValue({ prefix: 'NDS', number: '5', invoiceXml: '<Invoice/>', sourceRequest: { attachment: { name: 'soporte.pdf', dataBase64: 'JVBERi0=' } } } as never);
-    mail.sendDocumentWithAttachments.mockResolvedValue(false);
-    await expect(service.sendEmail('owner', 'id', { includeAttachment: true })).rejects.toThrow('No se pudo enviar');
-    expect(repository.query).not.toHaveBeenCalled();
-    expect(client.sendDocumentEmail).not.toHaveBeenCalled();
-  });
   it('envía PDF, correo registrado, copias únicas y mensaje escapado usando el token de la empresa', async () => {
     const { service, repository, client } = setup();
     await expect(service.sendEmail('owner', 'id', { additionalEmails: ['CLIENTE@CORREO.COM', 'copia@correo.com', 'copia@correo.com'], message: '<script>alert(1)</script>' })).resolves.toMatchObject({ success: true, delivery: { recipients: ['cliente@correo.com', 'copia@correo.com'], sentAt: expect.any(String) } });
-    expect(repository.findOne).toHaveBeenCalledWith({ where: { companyId: 'owner', id: 'id' } });
+    expect(repository.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { companyId: 'owner', id: 'id' }, select: expect.objectContaining({ sourceRequest: true }) }));
     expect(client.sendDocumentEmail).toHaveBeenCalledWith({
       prefix: 'NDS', number: '5', alternate_email: 'cliente@correo.com',
       email_cc_list: [{ email: 'copia@correo.com' }], send_email_cc_list_as_email_cc: true,

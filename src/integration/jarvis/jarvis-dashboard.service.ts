@@ -1,4 +1,4 @@
-import { calculateJarvisRetention } from './helpers/jarvis-tax-calculation.helper';
+import { jarvisIssuedRetentions } from './helpers/jarvis-issued-retentions.helper';
 import type { CreateJarvisInvoiceRequestDto } from './dto/create-jarvis-invoice.dto';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
@@ -20,6 +20,9 @@ export class JarvisDashboardService {
       SELECT to_char(issue_date, 'YYYY-MM') AS month, document_kind AS kind,
         sum(total)::text AS total, count(*)::int AS count,
         count(source_request)::int AS detailed,
+        jsonb_agg(jsonb_build_object('items', source_request->'items',
+          'retentions', source_request->'retentions', 'discountAmount', source_request->'discountAmount'))
+          FILTER (WHERE source_request IS NOT NULL) AS "monetaryRequests",
         sum(COALESCE((SELECT sum(COALESCE((line->>'taxAmount')::numeric, 0))
           FROM jsonb_array_elements(COALESCE(source_request->'items', '[]'::jsonb)) line
           WHERE COALESCE((line->>'taxId')::int, 1) = 1), 0))::text AS iva
@@ -28,37 +31,44 @@ export class JarvisDashboardService {
         AND currency = 'COP' AND document_kind IN ('ELECTRONIC_INVOICE', 'SUPPORT_DOCUMENT', 'CREDIT_NOTE')
       GROUP BY to_char(issue_date, 'YYYY-MM'), document_kind
     `, [companyId, first.toISOString().slice(0,10), end.toISOString().slice(0,10)]);
+    const monetaryDetails: { month: string; document_kind: string; source_request: CreateJarvisInvoiceRequestDto | null }[] = await this.dataSource.query(
+      `SELECT to_char(issue_date, 'YYYY-MM') AS month, document_kind,
+        CASE WHEN source_request IS NULL THEN NULL ELSE jsonb_build_object(
+          'items', source_request->'items', 'retentions', source_request->'retentions',
+          'discountAmount', source_request->'discountAmount') END AS source_request
+       FROM jarvis_sales_invoices WHERE company_id=$1 AND issue_date >= $2 AND issue_date < $3
+         AND currency='COP' AND document_kind IN ('ELECTRONIC_INVOICE','SUPPORT_DOCUMENT','CREDIT_NOTE')`,
+      [companyId, start.toISOString().slice(0,10), end.toISOString().slice(0,10)],
+    );
+    const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+    const documentRetentions = new Map<string, number>();
+    for (const row of rows) {
+      const withheld = (row.monetaryRequests ?? []).reduce((sum: number, request: CreateJarvisInvoiceRequestDto) =>
+        round(sum + jarvisIssuedRetentions(request, row.kind).reduce((total, retention) => total + retention.amount, 0)), 0);
+      documentRetentions.set(`${row.month}:${row.kind}`, withheld);
+    }
     const series = Array.from({ length: 6 }, (_, index) => {
       const date = new Date(first); date.setUTCMonth(date.getUTCMonth() + index);
       const month = date.toISOString().slice(0,7);
       const sale = rows.find(row => row.month === month && row.kind === 'ELECTRONIC_INVOICE');
       const support = rows.find(row => row.month === month && row.kind === 'SUPPORT_DOCUMENT');
       const credit = rows.find(row => row.month === month && row.kind === 'CREDIT_NOTE');
-      const sales = Number(sale?.total ?? 0);
-      const creditNotes = Number(credit?.total ?? 0);
-      return { month, sales, creditNotes, netSales: Number((sales - creditNotes).toFixed(2)), support: Number(support?.total ?? 0), salesCount: Number(sale?.count ?? 0), creditNotesCount: Number(credit?.count ?? 0), supportCount: Number(support?.count ?? 0) };
+      const sales = round(Number(sale?.total ?? 0) - (documentRetentions.get(`${month}:ELECTRONIC_INVOICE`) ?? 0));
+      const creditNotes = round(Number(credit?.total ?? 0) - (documentRetentions.get(`${month}:CREDIT_NOTE`) ?? 0));
+      const supportTotal = round(Number(support?.total ?? 0) - (documentRetentions.get(`${month}:SUPPORT_DOCUMENT`) ?? 0));
+      return { month, sales, creditNotes, netSales: Number((sales - creditNotes).toFixed(2)), support: supportTotal, salesCount: Number(sale?.count ?? 0), creditNotesCount: Number(credit?.count ?? 0), supportCount: Number(support?.count ?? 0) };
     });
-    const details: { document_kind: string; source_request: CreateJarvisInvoiceRequestDto | null }[] = await this.dataSource.query(
-      "SELECT document_kind, source_request FROM jarvis_sales_invoices WHERE company_id=$1 AND issue_date >= $2 AND issue_date < $3 AND currency='COP' AND document_kind IN ('ELECTRONIC_INVOICE','SUPPORT_DOCUMENT','CREDIT_NOTE')",
-      [companyId, start.toISOString().slice(0,10), end.toISOString().slice(0,10)],
-    );
+    const details = monetaryDetails.filter(record => record.month === selected);
     const retentions = { reteRenta: 0, reteIca: 0, reteIva: 0 };
     const creditRetentions = { reteRenta: 0, reteIca: 0, reteIva: 0 };
-    const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
     for (const { document_kind, source_request: request } of details) {
       if (!request?.items) continue;
-      const base = round(request.items.reduce((sum, item) => sum + round(Number(item.quantity) * Number(item.unitValue) - Number(item.discount ?? 0)), 0) - Number(request.discountAmount ?? 0));
-      const iva = round(request.items.reduce((sum, item) => sum + Number(item.taxAmount ?? 0), 0));
-      const entries = [
-        ...(request.retentions ?? []).map(retention => ({ retention, base, iva })),
-        ...request.items.filter(item => item.retention).map(item => ({ retention: item.retention!, base: round(Number(item.quantity) * Number(item.unitValue) - Number(item.discount ?? 0)), iva: Number(item.taxAmount ?? 0) })),
-      ];
-      for (const { retention, base, iva } of entries) {
+      for (const retention of jarvisIssuedRetentions(request, document_kind)) {
         const kind = (retention.type ?? '').toLowerCase().replace(/[^a-z]/g, '');
         const key = kind === 'reteiva' ? 'reteIva' : kind === 'reteica' ? 'reteIca' : kind === 'reterenta' || kind === 'retefuente' ? 'reteRenta' : null;
-        if (!key || !retention.id) continue;
+        if (!key) continue;
         const target = document_kind === 'CREDIT_NOTE' ? creditRetentions : retentions;
-        target[key] = round(target[key] + calculateJarvisRetention(retention.type ?? '', Number(retention.percentage ?? 0), base, iva).amount);
+        target[key] = round(target[key] + retention.amount);
       }
     }
     const products = new Map<string, { code: string; name: string; quantity: number; returnedQuantity: number; netQuantity: number; sales: number }>();

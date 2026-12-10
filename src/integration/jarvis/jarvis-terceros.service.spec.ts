@@ -79,7 +79,7 @@ function buildService(overrides: {
     deleteByIdAndCompany: overrides.deleteByIdAndCompany ?? jest.fn().mockResolvedValue({ affected: 0 }),
     findByCompanyAndDocument:
       overrides.findByCompanyAndDocument ?? jest.fn().mockResolvedValue(null),
-    save: overrides.save ?? jest.fn().mockImplementation((entity) => entity),
+    save: overrides.save ?? jest.fn().mockImplementation((entity) => ({ ...entity, createdAt: entity.createdAt ?? new Date(), updatedAt: entity.updatedAt ?? new Date() })),
     create:
       overrides.create ?? jest.fn().mockImplementation((entity) => entity),
   };
@@ -131,6 +131,53 @@ function buildService(overrides: {
     nextPymeMasterCatalogService,
   };
 }
+
+describe('DV obligatorio para terceros con NIT', () => {
+  const request = { document_type: JarvisDocumentType.NIT, document_number: '900123456', name: 'Empresa' };
+  it('consulta el DV faltante con el token de la empresa y lo guarda', async () => {
+    const { service, nextPymeRutService, jarvisTercerosRepository } = buildService({
+      findCompanyById: jest.fn().mockResolvedValue({ nextPymeToken: 'owner-token' }),
+      lookupDocument: jest.fn().mockResolvedValue({ found: true, document_number: '900123456', check_digit: '8' }),
+    });
+    const result = await service.create(request, 'company-1');
+    expect(nextPymeRutService.lookupDocument).toHaveBeenCalledWith(JarvisDocumentType.NIT, '900123456', 'owner-token');
+    expect(jarvisTercerosRepository.save).toHaveBeenCalledWith(expect.objectContaining({ checkDigit: '8' }));
+    expect(result.tercero.check_digit).toBe('8');
+  });
+  it.each([undefined, ''])('calcula y guarda el DV si NextPyme falla y el campo viene %s', async check_digit => {
+    const { service } = buildService({ lookupDocument: jest.fn().mockRejectedValue(new Error('NextPyme no disponible')) });
+    expect((await service.create({ ...request, check_digit }, 'company-1')).tercero.check_digit).toBe('8');
+  });
+  it('no usa el DV de un resultado de otro documento', async () => {
+    const { service } = buildService({ lookupDocument: jest.fn().mockResolvedValue({ found: true, document_number: '800197268', check_digit: '4' }) });
+    expect((await service.create(request, 'company-1')).tercero.check_digit).toBe('8');
+  });
+  it('preserva el cero digitado sin hacer una consulta innecesaria', async () => {
+    const { service, nextPymeRutService } = buildService({});
+    expect((await service.create({ ...request, check_digit: '0' }, 'company-1')).tercero.check_digit).toBe('0');
+    expect(nextPymeRutService.lookupDocument).not.toHaveBeenCalled();
+  });
+  it('mantiene el DV existente al editar el mismo NIT sin enviarlo', async () => {
+    const { service, nextPymeRutService } = buildService({ findByIdAndCompany: jest.fn().mockResolvedValue({ id: 'third', documentType: 'NIT', documentNumber: '900123456', checkDigit: '0' }) });
+    expect((await service.update('third', request, 'company-1')).tercero.check_digit).toBe('0');
+    expect(nextPymeRutService.lookupDocument).not.toHaveBeenCalled();
+  });
+  it('no agrega DV ni consulta NextPyme para una cédula', async () => {
+    const { service, nextPymeRutService } = buildService({});
+    expect((await service.create({ ...request, document_type: JarvisDocumentType.CC }, 'company-1')).tercero.check_digit).toBeNull();
+    expect(nextPymeRutService.lookupDocument).not.toHaveBeenCalled();
+  });
+  it('completa también el DV en la creación masiva de proveedores pendientes', async () => {
+    const { service, jarvisTercerosRepository } = buildService({});
+    await service.createBulk({ suppliers: [{ ...request, document_id: 'doc' }] }, 'company-1');
+    expect(jarvisTercerosRepository.save).toHaveBeenCalledWith(expect.objectContaining({ checkDigit: '8' }));
+  });
+  it.each(['ABC123', '1234567890123456'])('no guarda un NIT no calculable: %s', async document_number => {
+    const { service, jarvisTercerosRepository } = buildService({});
+    await expect(service.create({ ...request, document_number }, 'company-1')).rejects.toThrow('El NIT');
+    expect(jarvisTercerosRepository.save).not.toHaveBeenCalled();
+  });
+});
 
 describe('JarvisTercerosService.listPendingSuppliers', () => {
   it('enriquece cada proveedor pendiente con el nombre/correo de NextPyme cuando lo encuentra', async () => {
@@ -365,7 +412,8 @@ describe('JarvisTercerosService.createBulk', () => {
     );
 
     expect(result).toEqual({ created: 1, skipped: 1 });
-    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: 'existing-tercero', checkDigit: '8' }));
     expect(prepareDocumentsInBackground).toHaveBeenCalledWith(
       ['doc-1', 'doc-2'],
       'company-1',

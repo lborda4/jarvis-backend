@@ -5,6 +5,7 @@ import { JarvisSalesInvoice } from './entities/jarvis-sales-invoice.entity';
 import { JarvisResolutionKind } from './enums/jarvis-resolution-kind.enum';
 import { attachmentMetadata } from './helpers/jarvis-invoice-attachment.helper';
 import { jarvisDisplayNumberSql } from './helpers/jarvis-display-number-sql';
+import { jarvisIssuedNetPayable } from './helpers/jarvis-issued-retentions.helper';
 export interface SalesInvoiceHistoryQuery { search?: string; number?: string; from?: string; to?: string; page?: string; }
 type InvoiceAdjustmentStatus = 'NONE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'CREDIT_AND_DEBIT';
 interface AdjustmentInvoice { status: 'SENT' | 'SAVED'; prefix: string; number: string; cufe: string | null; }
@@ -61,16 +62,20 @@ export class JarvisInvoiceHistoryService {
       SELECT id, provider_id AS "providerId", prefix, number,
         issue_date::text AS "issueDate", customer_name AS "customerName",
         customer_identification AS "customerIdentification", currency, total::text AS total,
-        cufe, sent_at AS "sentAt", 'SENT'::text AS status
+        cufe, sent_at AS "sentAt", 'SENT'::text AS status,
+        jsonb_build_object('items', source_request->'items', 'retentions', source_request->'retentions', 'discountAmount', source_request->'discountAmount') AS "monetaryRequest"
       FROM jarvis_sales_invoices WHERE company_id=$1 AND document_kind=$2
       UNION ALL
-      SELECT id, ''::text, ''::text, ''::text,
+      SELECT draft.id, ''::text, COALESCE(reserved.prefix,''), COALESCE(reserved.number::text,''),
         COALESCE(state->>'issueDate',''), COALESCE(state->'selectedCustomer'->>'name',''),
         COALESCE(state->'selectedCustomer'->>'document_number',''), COALESCE(state->>'currency','COP'),
         CASE WHEN state->>'documentTotal' ~ '^-?[0-9]+([.][0-9]+)?$' THEN state->>'documentTotal' ELSE '' END,
-        NULL::text, updated_at, 'SAVED'::text
-      FROM jarvis_invoice_drafts WHERE company_id=$1 AND document_kind=$2
-        AND NOT (document_kind='ELECTRONIC_INVOICE' AND COALESCE(state->>'importSource','')='sales-excel-v1'
+        NULL::text, updated_at, 'SAVED'::text, NULL::jsonb
+      FROM jarvis_invoice_drafts draft LEFT JOIN jarvis_document_number_reservations reserved
+        ON reserved.draft_id=draft.id AND reserved.company_id=draft.company_id AND reserved.document_kind=draft.document_kind
+      WHERE draft.company_id=$1 AND draft.document_kind=$2
+        AND (COALESCE(reserved.status,'RESERVED')<>'SENT' OR reserved.history_id IS NULL)
+        AND NOT (draft.document_kind='ELECTRONIC_INVOICE' AND COALESCE(state->>'importSource','')='sales-excel-v1'
           AND COALESCE(state->'importDelivery'->>'status','')='sent')
     )`;
     const parameters: unknown[] = [companyId.trim(), documentKind];
@@ -96,9 +101,15 @@ export class JarvisInvoiceHistoryService {
     const items = await this.repository.query(documents + ' SELECT * FROM documents' + where +
       ` ORDER BY "sentAt" DESC,id DESC LIMIT $${parameters.length + 1} OFFSET $${parameters.length + 2}`,
       [...parameters, pageSize, (page - 1) * pageSize]);
+    const displayedItems = items.map(({ monetaryRequest, ...item }) => ({
+      ...item,
+      ...(documentKind === JarvisResolutionKind.ELECTRONIC_INVOICE && item.total != null && item.total !== '' && Number.isFinite(Number(item.total))
+        ? { netPayable: item.status === 'SAVED' ? item.total : jarvisIssuedNetPayable(item.total, monetaryRequest, documentKind) }
+        : {}),
+    }));
     const result = documentKind === JarvisResolutionKind.ELECTRONIC_INVOICE
-      ? await this.withAdjustmentStatus(companyId.trim(), items)
-      : items;
+      ? await this.withAdjustmentStatus(companyId.trim(), displayedItems)
+      : displayedItems;
     return { items: result, total: Number(count.total), page, pageSize };
   }
 

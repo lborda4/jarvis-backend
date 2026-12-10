@@ -28,6 +28,22 @@ describe('invoice detail', () => {
 });
 
 describe('listado unificado', () => {
+  it('devuelve el neto emitido sin exponer el request ni descontar otra vez los borradores', async () => {
+    const monetaryRequest = { items: [{ quantity: 1, unitValue: 1626050.44, taxAmount: 308949.58 }], retentions: [{ id: 6, type: 'ReteIVA', percentage: 15 }] };
+    const query = jest.fn().mockResolvedValueOnce([{ total: '4' }]).mockResolvedValueOnce([
+      { id: 'sent', status: 'SENT', total: '1935000.02', monetaryRequest },
+      { id: 'draft', status: 'SAVED', total: '1888657.58', monetaryRequest: null },
+      { id: 'old', status: 'SENT', total: '100', monetaryRequest: null },
+      { id: 'zero', status: 'SAVED', total: '0.00', monetaryRequest: null },
+    ]);
+    const result = await new JarvisInvoiceHistoryService({ query } as never).list('company');
+    expect(result.items.map(item => item.netPayable)).toEqual(['1888657.58', '1888657.58', '100.00', '0.00']);
+    expect(result.items[0].total).toBe('1935000.02');
+    for (const item of result.items) expect(item).not.toHaveProperty('monetaryRequest');
+    expect(query.mock.calls[1][0]).not.toContain('invoice_xml');
+    expect(query.mock.calls[1][0]).not.toContain("source_request->'attachment'");
+  });
+
   it('pagina y filtra guardados y enviados juntos dentro de la empresa', async () => {
     const items = [{ id: 'saved', status: 'SAVED' }, { id: 'sent', status: 'SENT' }];
     const query = jest.fn().mockResolvedValueOnce([{ total: '23' }]).mockResolvedValueOnce(items);
@@ -36,7 +52,8 @@ describe('listado unificado', () => {
     expect(result).toEqual({ items: items.map(item => ({ ...item, adjustmentStatus: 'NONE' })), total: 23, page: 2, pageSize: 20 });
     const [sql, params] = query.mock.calls[1];
     expect(sql).toContain('UNION ALL');
-    expect(sql).toContain('jarvis_invoice_drafts WHERE company_id=$1 AND document_kind=$2');
+    expect(sql).toContain('WHERE draft.company_id=$1 AND draft.document_kind=$2');
+    expect(sql).toContain('reserved.draft_id=draft.id');
     expect(sql).toContain("COALESCE(state->'importDelivery'->>'status','')='sent'");
     expect(sql).toContain('jarvis_sales_invoices WHERE company_id=$1 AND document_kind=$2');
     expect(params).toEqual(['company', JarvisResolutionKind.ELECTRONIC_INVOICE, '%Cliente%', '2026-10-01', '2026-10-16', 20, 20]);
