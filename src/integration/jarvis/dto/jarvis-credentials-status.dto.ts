@@ -3,7 +3,6 @@ import { CompanyPersonType } from '../../../company/enums/company-person-type.en
 import { ElectronicDocumentType } from '../../../electronic-document/enums/electronic-document-type.enum';
 import { SubscriptionStatus } from '../../../plan/enums/subscription-status.enum';
 import { JarvisTaxRegime } from '../enums/jarvis-tax-regime.enum';
-import { JarvisTaxResponsibility } from '../enums/jarvis-tax-responsibility.enum';
 import { JarvisVatRegime } from '../enums/jarvis-vat-regime.enum';
 import { JarvisResolutionDto } from './jarvis-resolution.dto';
 
@@ -113,8 +112,8 @@ export class JarvisCredentialsStatusResponseDto {
   @ApiPropertyOptional({ enum: JarvisVatRegime })
   vat_regime?: JarvisVatRegime;
 
-  @ApiPropertyOptional({ enum: JarvisTaxResponsibility })
-  tax_responsibility?: JarvisTaxResponsibility;
+  @ApiPropertyOptional({ description: 'Código de la tabla maestra type_liabilities de NextPyme.' })
+  tax_responsibility?: string;
 
   @ApiPropertyOptional({ example: 'Colombia' })
   country?: string;

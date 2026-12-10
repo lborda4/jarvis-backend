@@ -63,14 +63,16 @@ function buildService(overrides: {
   };
 
   const planSubscriptionService = { getSubscription: jest.fn().mockResolvedValue({ status: 'ACTIVE', documentsUsed: 2, documentLimit: 100, remaining: 98 }) };
+  const initialPackage = { complete: jest.fn().mockResolvedValue(undefined) };
   const service = new JarvisSetupService(
     integrationsRepository as any,
     planSubscriptionService as any,
     nextPymeApiClient as any,
     nextPymeMasterCatalogService as any,
+    initialPackage as any,
   );
 
-  return { service, integrationsRepository, nextPymeApiClient, nextPymeMasterCatalogService, planSubscriptionService };
+  return { service, integrationsRepository, nextPymeApiClient, nextPymeMasterCatalogService, planSubscriptionService, initialPackage };
 }
 
 describe('consulta independiente del cupo de JARVIS', () => {
@@ -183,6 +185,20 @@ describe('JarvisSetupService.saveCredentials — identidad del contribuyente', (
     municipality: 'Soacha', city: 'Soacha', email: 'persona@example.com', address: 'Calle 1', phone: '3001234567',
   };
 
+  it('al guardar la configuración inicial confirma el pedido y habilita sus documentos para la empresa autenticada', async () => {
+    const f = buildService({});
+    await f.service.saveCredentials(request, 'company-1', 'user-1');
+    expect(f.initialPackage.complete).toHaveBeenCalledWith('company-1', 'user-1');
+    expect(f.integrationsRepository.save.mock.invocationCallOrder[0]).toBeLessThan(f.initialPackage.complete.mock.invocationCallOrder[0]);
+  });
+
+  it('no da el paso por completado si NextPyme no confirma la habilitación', async () => {
+    const f = buildService({});
+    f.initialPackage.complete.mockRejectedValue(new Error('Pendiente de confirmar en NextPyme'));
+    await expect(f.service.saveCredentials(request, 'company-1', 'user-1')).rejects.toThrow('Pendiente de confirmar');
+    expect(f.integrationsRepository.save).toHaveBeenCalled();
+  });
+
   it('guarda nombres, apellidos y nombre comercial sin exigir razón social', async () => {
     const { service, integrationsRepository } = buildService({});
     expect(await service.saveCredentials(request, 'company-1')).toMatchObject({ business_name: 'JUAN CAMILO PEREZ GOMEZ' });
@@ -216,6 +232,12 @@ describe('JarvisSetupService.saveCredentials — identidad del contribuyente', (
     expect(normalizeJarvisCredentials(saved.credentials).tax_regime).toBe(code);
     expect(nextPymeMasterCatalogService.getTypeRegimes).toHaveBeenCalledWith('company-1');
     expect(nextPymeMasterCatalogService.getTypeLiabilities).toHaveBeenCalledWith('company-1');
+  });
+  it('conserva la responsabilidad exacta del catálogo aunque no figure en el enum antiguo', async () => {
+    const { service, integrationsRepository, nextPymeMasterCatalogService } = buildService({});
+    nextPymeMasterCatalogService.getTypeLiabilities.mockResolvedValue([{ id: 900, code: 'CAT-CODE', name: 'Responsabilidad del catálogo' }]);
+    await service.saveCredentials({ ...request, tax_regime: JarvisTaxRegime.VAT_NON_RESPONSIBLE, tax_responsibility: 'CAT-CODE' }, 'company-1');
+    expect(normalizeJarvisCredentials(integrationsRepository.save.mock.calls[0][0].credentials).tax_responsibility).toBe('CAT-CODE');
   });
   it('no guarda códigos que no existen en la tabla maestra de la empresa', async () => {
     const { service, integrationsRepository, nextPymeMasterCatalogService } = buildService({});

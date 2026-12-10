@@ -4,6 +4,7 @@ import { Integration } from '../integration/entities/integration.entity';
 import { Plan } from '../plan/entities/plan.entity';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 import { SubscriptionStatus } from '../plan/enums/subscription-status.enum';
+import { listJarvisTopUps } from '../plan/jarvis-top-ups';
 
 beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-11-20T15:00:00Z')); });
 afterEach(() => jest.useRealTimers());
@@ -47,7 +48,7 @@ it('registrar el pago reasigna el plan con un ciclo nuevo y registra el valor si
   expect(paid.company.integrations[0].jarvisDocumentCycle).toMatchObject({ id: expect.any(String), startedAt: '2026-11-20T15:00:00.000Z' });
   expect(integrationSave).toHaveBeenCalledWith(expect.objectContaining({ subscriptionStatus: 'ACTIVE', commercialTopUps: [], pendingInitialDocuments: 26 }));
   expect(nextPyme.getCertificateTerm).toHaveBeenCalledTimes(1);
-  expect(nextPyme.assignDocumentPackage).toHaveBeenCalledWith(expect.objectContaining({ absolut_documents: 26 }), 'root-token');
+  expect(nextPyme.assignDocumentPackage).toHaveBeenCalledWith(expect.objectContaining({ absolut_documents: 19 }), 'root-token');
   expect((await service.companyDetails('company-a')).activity).toEqual([expect.objectContaining({ kind: 'PAYMENT', amountCop: 139900, provider: 'JARVIS' })]);
   await expect(service.updateCompanyTracking('company-a', request)).rejects.toThrow();
   expect(nextPyme.getCertificateTerm).toHaveBeenCalledTimes(1);
@@ -69,7 +70,7 @@ it.each([false, true])('edita solo recargas con el plan guardado y conserva mód
   const result = await service.updateIntegrationSubscription('company-a', IntegrationProvider.JARVIS, { topUpCodes: ['documents_100'] }, 'admin');
   expect(findPlan).toHaveBeenLastCalledWith({ where: { id: 'old' } });
   expect(result.integration.plan?.id).toBe('old');
-  expect(result.integration.commercialTopUps?.map(item => item.priceCop)).toEqual([149900]);
+  expect(result.integration.commercialTopUps?.map(item => item.priceCop)).toEqual([listJarvisTopUps().find(item => item.code === 'documents_100')!.priceCop]);
   expect(result.company).toMatchObject({ billingMonths: 1, jarvisModules: ['BILLING'] });
   expect(companySave).not.toHaveBeenCalled();
   expect(integrationSave).toHaveBeenCalledWith(expect.objectContaining({
@@ -96,7 +97,7 @@ it('edita plan y recargas de una empresa en una transacción sin renovar ni acti
   expect(integrationSave).toHaveBeenCalledWith(expect.objectContaining({ subscriptionStatus: 'ACTIVE', subscriptionStartedAt: expect.any(Date) }));
   expect(findIntegration).toHaveBeenCalledWith(expect.objectContaining({ where: { companyId: 'company-a', provider: 'JARVIS', active: true } }));
   expect(companySave).toHaveBeenCalledTimes(1);
-  expect(nextPyme.assignDocumentPackage).toHaveBeenCalledWith(expect.objectContaining({ absolut_documents: 51 }), 'root-token');
+  expect(nextPyme.assignDocumentPackage).toHaveBeenCalledWith(expect.objectContaining({ absolut_documents: 44 }), 'root-token');
 });
 
 it('permite quitar una recarga sin cambiar el precio del plan y conserva ambos cambios al consultar la empresa', async () => {

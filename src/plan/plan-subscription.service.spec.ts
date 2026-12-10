@@ -10,6 +10,25 @@ import { listJarvisTopUps } from './jarvis-top-ups';
 const COMPANY_ID = 'company-1';
 
 describe('recargas acumulativas de Jarvis', () => {
+  it('muestra el plan de 50 y los 250 del pedido inicial antes de registrar pagos o activar NextPyme', async () => {
+    const integration = buildIntegration({ provider: IntegrationProvider.JARVIS, pendingInitialDocuments: 51,
+      commercialTopUps: listJarvisTopUps().filter(item => item.code === 'documents_250'), topUpOperations: [],
+      jarvisDocumentCycle: { id: 'initial', startedAt: '2026-01-01T00:00:00Z' } });
+    integration.plan!.documentLimit = 50;
+    const service = buildService(integration, 0);
+    expect(await service.getSubscription(COMPANY_ID, IntegrationProvider.JARVIS)).toMatchObject({ documentLimit: 300, documentsUsed: 0, remaining: 300 });
+  });
+  it('descuenta el consumo del total comprado y no suma dos veces la recarga inicial al activarla', async () => {
+    const topUps = listJarvisTopUps().filter(item => item.code === 'documents_250');
+    const integration = buildIntegration({ provider: IntegrationProvider.JARVIS, pendingInitialDocuments: 51, commercialTopUps: topUps,
+      jarvisDocumentCycle: { id: 'initial', startedAt: '2026-01-01T00:00:00Z' },
+      topUpOperations: [{ id: 'setup-initial', cycleId: 'initial', periodStart: '2025-12-31', createdAt: '2026-01-01T00:00:00Z', status: 'APPLIED', topUps }] });
+    integration.plan!.documentLimit = 50;
+    const service = buildService(integration, 10);
+    expect(await service.getSubscription(COMPANY_ID, IntegrationProvider.JARVIS)).toMatchObject({ documentLimit: 300, documentsUsed: 10, remaining: 290 });
+    integration.pendingInitialDocuments = 0;
+    expect(await service.getSubscription(COMPANY_ID, IntegrationProvider.JARVIS)).toMatchObject({ documentLimit: 300, remaining: 290 });
+  });
   it('un certificado vencido deja el límite, consumo del período y saldo en cero incluso en planes ilimitados', async () => {
     const integration = buildIntegration({ provider: IntegrationProvider.JARVIS, jarvisCertificateTerm: { startsAt: '2020-01-01T05:00:00Z', endsAt: '2021-01-01T05:00:00Z', checkedAt: '2020-01-01T05:00:00Z' } });
     integration.plan!.documentLimit = null;

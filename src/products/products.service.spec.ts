@@ -253,6 +253,23 @@ describe('ProductsService.remove', () => {
 });
 
 describe('Precios opcionales de productos importados', () => {
+  it('crea un producto con precio general cero activo', async () => {
+    const { service, productsRepository } = buildService();
+    await service.create(buildValidRequest({ priceLists: [{ position: 1, name: 'Precio general', price: 0, enabled: true }] }), 'company-1');
+    expect(productsRepository.save.mock.calls[0][0].priceLists).toEqual([
+      expect.objectContaining({ position: 1, name: 'Precio general', price: '0', enabled: true }),
+    ]);
+  });
+  it('permite actualizar un producto conservando el precio cero', async () => {
+    const { service, productsRepository } = buildService();
+    await service.update('product-1', buildValidRequest({ priceLists: [{ position: 1, name: 'Precio general', price: 0, enabled: true }] }), 'company-1');
+    expect(productsRepository.replace.mock.calls[0][0].priceLists[0]).toMatchObject({ price: '0', enabled: true });
+  });
+  it.each([-1, NaN, Infinity])('rechaza precios activos negativos o no finitos: %s', async (price) => {
+    const { service, productsRepository } = buildService();
+    await expect(service.create(buildValidRequest({ priceLists: [{ position: 1, name: 'Precio general', price, enabled: true }] }), 'company-1')).rejects.toBeInstanceOf(BadRequestException);
+    expect(productsRepository.save).not.toHaveBeenCalled();
+  });
   it.each([{ priceLists: [] }, { priceLists: [{ position: 3, name: 'Precio 3', price: 700, enabled: true }] }])('guarda precios opcionales sin inventar ceros: %j', async ({ priceLists }) => {
     const { service, productsRepository } = buildService();
     await service.create(buildValidRequest({ priceLists }), 'company-1');

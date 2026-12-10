@@ -79,10 +79,11 @@ function setup(
       return Promise.resolve(null);
     }),
   };
+  const findThirdParty = jest.fn().mockResolvedValue(tercero);
   const service = new JarvisInvoiceSendService(
     dataSource as never,
     integrations as never,
-    { findByCompanyAndDocument: jest.fn().mockResolvedValue(tercero) } as never,
+    { findByCompanyAndDocument: findThirdParty } as never,
     companies as never, issuerClient as never, catalog as never, numbering as never, history as never,
     siigoNumbering as never, invoicePdf as never, plans as never,
   );
@@ -90,10 +91,16 @@ function setup(
     issueDate: '2026-09-16', customerDocumentType: 'NIT', customerIdentification: '901335977',
     items: [{ description: 'Servicio', quantity: 1, unitValue: 250000, code: '01' }],
   };
-  return { service, request, client: issuerClient, catalog, companies, numbering, history, integrations, siigoNumbering, invoicePdf, plans, dataSource };
+  return { service, request, client: issuerClient, catalog, companies, numbering, history, integrations, siigoNumbering, invoicePdf, plans, dataSource, findThirdParty };
 }
 
 describe('JarvisInvoiceSendService token de la empresa', () => {
+  it.each([0, 7])('consulta y conserva la sucursal %s seleccionada al emitir', async branch => {
+    const { service, request, findThirdParty, history } = setup();
+    await service.createAndSendInvoice({ ...request, customerBranchCode: branch }, 'company-1');
+    expect(findThirdParty).toHaveBeenCalledWith('company-1', 'NIT', '901335977', branch);
+    expect(history.record.mock.calls[0][0].sourceRequest.customerBranchCode).toBe(branch);
+  });
   it.each([true, false])('respects initial attachment choice %s without losing the saved annex', async include => {
     const { service, request, history, dataSource, invoicePdf, client } = setup();
     const attachment = { name: 'anexo.pdf', mimeType: 'application/pdf', size: 8, dataBase64: 'JVBERi0xLjQ=' };

@@ -254,9 +254,9 @@ export class ProductsService {
       }
 
       const price = Number(list.price);
-      if (list.enabled && (!Number.isFinite(price) || price <= 0)) {
+      if (list.enabled && (!Number.isFinite(price) || price < 0)) {
         throw new BadRequestException(
-          'El precio de venta de una lista activa debe ser mayor a 0.',
+          'El precio de venta de una lista activa debe ser cero o positivo.',
         );
       }
 

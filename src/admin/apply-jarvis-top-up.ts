@@ -6,7 +6,7 @@ import { IntegrationProvider } from '../integration/enums/integration-provider.e
 import { NextPymePackageRejectedException } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { Plan } from '../plan/entities/plan.entity';
 import { SubscriptionStatus } from '../plan/enums/subscription-status.enum';
-import { jarvisSubscriptionPeriod, type JarvisTopUpOperation } from '../plan/jarvis-subscription';
+import { jarvisDocumentLimit, jarvisPendingInitialTopUps, jarvisSubscriptionPeriod, type JarvisTopUpOperation } from '../plan/jarvis-subscription';
 import { resolveJarvisTopUps } from '../plan/jarvis-top-ups';
 import { recordAdvisorSale } from '../advisor/advisor-commission';
 import { AdvisorSale } from '../advisor/advisor-sale.entity';
@@ -15,13 +15,15 @@ export interface ApplyJarvisTopUpRequest { operationId: string; topUpCodes: stri
 
 /** Persist the attempt BEFORE HTTP. An uncertain result must never automatically send a second package. */
 export async function applyJarvisTopUp(db: DataSource, companyId: string, request: ApplyJarvisTopUpRequest,
-  assign: (documents: number) => Promise<unknown>, basePackageCycleId?: string, expected?: { planId: string; cycleId: string | null }): Promise<JarvisTopUpOperation> {
+  assign: (documents: number) => Promise<unknown>, basePackageCycleId?: string, expected?: { planId: string; cycleId: string | null },
+  countUsed?: () => Promise<number>): Promise<JarvisTopUpOperation> {
   if (typeof request?.operationId !== 'string' || !/^[a-zA-Z0-9_-]{16,80}$/.test(request.operationId))
     throw new BadRequestException('Identificador de recarga inválido.');
   if (!Array.isArray(request.topUpCodes) || (!request.topUpCodes.length && !basePackageCycleId))
     throw new BadRequestException('Selecciona una recarga.');
   let send = false;
   let tracksAdvisorSale = false;
+  let totalDocumentLimit: number | null = null;
   const operation = await db.transaction(async manager => {
     const company = await manager.getRepository(Company).findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
     if (!company) throw new NotFoundException('Empresa no encontrada.');
@@ -53,8 +55,7 @@ export async function applyJarvisTopUp(db: DataSource, companyId: string, reques
       throw new BadRequestException('La suscripción debe estar activa y vigente para recargar.');
     const requestedTopUps = resolveJarvisTopUps(plan, request.topUpCodes);
     // Activar el paquete inicial debe conservar todas las recargas ya vendidas en ese pedido.
-    const initialTopUps = integration.pendingInitialDocuments > 0
-      ? (integration.commercialTopUps ?? []).filter(item => item.kind === 'DOCUMENTS') : [];
+    const initialTopUps = jarvisPendingInitialTopUps(integration);
     const initialCodes = new Set(initialTopUps.map(item => item.code));
     const billableTopUps = requestedTopUps.filter(item => !initialCodes.has(item.code));
     const topUps = [...initialTopUps, ...billableTopUps];
@@ -64,6 +65,8 @@ export async function applyJarvisTopUp(db: DataSource, companyId: string, reques
       cycleId: integration.jarvisDocumentCycle?.id,
       initialDocuments: basePackageCycleId || topUps.some(item => item.kind === 'DOCUMENTS') ? integration.pendingInitialDocuments ?? 0 : 0 };
     integration.topUpOperations = [...operations, next];
+    totalDocumentLimit = jarvisDocumentLimit({ ...integration,
+      topUpOperations: [...operations, { ...next, status: 'APPLIED' }], pendingInitialDocuments: 0 });
     await recordAdvisorSale(manager, company, plan, `topup-${next.id}`, { plan: false, topUps: billableTopUps, activation: 'PROCESSING' });
     tracksAdvisorSale = Boolean(company.advisorId && billableTopUps.length);
     // Save only this field: never overwrite a plan or credentials from a concurrent operation.
@@ -75,7 +78,12 @@ export async function applyJarvisTopUp(db: DataSource, companyId: string, reques
   const documents = operation.topUps.filter(item => item.kind === 'DOCUMENTS').reduce((sum, item) => sum + item.units, 0);
   let status: JarvisTopUpOperation['status'] = 'APPLIED';
   try {
-    if (documents + (operation.initialDocuments ?? 0) > 0) await assign(documents + (operation.initialDocuments ?? 0));
+    if (documents + (operation.initialDocuments ?? 0) > 0) {
+      const used = countUsed ? await countUsed() : 0;
+      if (totalDocumentLimit === null || !Number.isSafeInteger(used) || used < 0)
+        throw new BadRequestException('No se pudo determinar el total disponible para habilitar documentos.');
+      await assign(Math.max(0, totalDocumentLimit - used) + 1);
+    }
   } catch (error) {
     status = error instanceof NextPymePackageRejectedException || error instanceof BadRequestException ? 'FAILED' : 'UNCERTAIN';
   }

@@ -33,9 +33,10 @@ export class JarvisTercerosRepository {
     companyId: string,
     documentType: string,
     documentNumber: string,
+    branchCode = 0,
   ): Promise<JarvisTercero | null> {
     return this.repository.findOne({
-      where: { companyId, documentType, documentNumber },
+      where: { companyId, documentType, documentNumber, branchCode },
     });
   }
 
@@ -56,7 +57,7 @@ export class JarvisTercerosRepository {
       | 'address'
       | 'municipalityId'
       | 'typeRegimeId'
-    > & { copyEmails?: string[]; paymentMethodId?: number | null },
+    > & { copyEmails?: string[]; paymentMethodId?: number | null; branchCode?: number },
   ): JarvisTercero {
     return this.repository.create(data);
   }

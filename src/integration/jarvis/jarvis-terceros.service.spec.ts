@@ -22,6 +22,39 @@ describe('códigos tributarios de la tabla maestra', () => {
   });
 });
 
+describe('sucursales del tercero', () => {
+  const request = { document_type: JarvisDocumentType.NIT, document_number: '900123456', name: 'Cliente' };
+  it('crea sucursal 0 por defecto, bloquea el duplicado y permite el mismo NIT en sucursal 1', async () => {
+    const rows: any[] = [];
+    const { service } = buildService({
+      findByCompanyAndDocument: jest.fn(async (companyId, documentType, documentNumber, branchCode) => rows.find(row => row.companyId === companyId && row.documentType === documentType && row.documentNumber === documentNumber && row.branchCode === branchCode)),
+      save: jest.fn(async entity => { const row = { ...entity, id: 'third-' + rows.length, createdAt: new Date(), updatedAt: new Date() }; rows.push(row); return row; }),
+    });
+    const principal = await service.create(request, 'company-1');
+    expect(principal.tercero.branch_code).toBe(0);
+    await expect(service.create(request, 'company-1')).rejects.toThrow('sucursal 0');
+    const branch = await service.create({ ...request, branch_code: 1 }, 'company-1');
+    expect(branch.tercero).toMatchObject({ document_number: '900123456', branch_code: 1 });
+    expect(branch.tercero.id).not.toBe(principal.tercero.id);
+    await expect(service.create({ ...request, branch_code: 1 }, 'company-1')).rejects.toThrow('sucursal 1');
+    expect(rows).toHaveLength(2);
+  });
+  it('conserva la sucursal al editar si el cliente antiguo omite el campo', async () => {
+    const target = { id: 'third-7', branchCode: 7, createdAt: new Date(), updatedAt: new Date() };
+    const { service } = buildService({ findByIdAndCompany: jest.fn().mockResolvedValue(target) });
+    expect((await service.update('third-7', request, 'company-1')).tercero.branch_code).toBe(7);
+  });
+  it('convierte la carrera de dos guardados en el aviso de tercero duplicado', async () => {
+    const { service } = buildService({ save: jest.fn().mockRejectedValue({ driverError: { code: '23505', constraint: 'IDX_jarvis_terceros_company_document' } }) });
+    await expect(service.create({ ...request, branch_code: 3 }, 'company-1')).rejects.toThrow('sucursal 3');
+  });
+  it('rechaza la sucursal negativa antes de guardar', async () => {
+    const { service, jarvisTercerosRepository } = buildService({});
+    await expect(service.create({ ...request, branch_code: -1 }, 'company-1')).rejects.toThrow('sucursal');
+    expect(jarvisTercerosRepository.save).not.toHaveBeenCalled();
+  });
+});
+
 function buildService(overrides: {
   findByIdAndCompany?: jest.Mock;
   deleteByIdAndCompany?: jest.Mock;

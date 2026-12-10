@@ -29,6 +29,7 @@ import { JarvisTaxRegime } from './enums/jarvis-tax-regime.enum';
 import { JarvisTaxResponsibility } from './enums/jarvis-tax-responsibility.enum';
 import { JarvisVatRegime } from './enums/jarvis-vat-regime.enum';
 import { normalizeJarvisCredentials } from './helpers/jarvis-credentials.helper';
+import { jarvisBranchCode } from './helpers/jarvis-branch-code';
 import {
   normalizeJarvisDocumentNumber,
   normalizeJarvisDocumentType,
@@ -121,6 +122,7 @@ export class JarvisInvoiceSendService {
       request.customerIdentification ?? '',
     );
     const currency = (request.currency?.trim() || 'COP').toUpperCase();
+    const customerBranchCode = jarvisBranchCode(request.customerBranchCode);
     const items = Array.isArray(request.items) ? request.items : [];
 
     if (!issueDate) {
@@ -209,6 +211,7 @@ export class JarvisInvoiceSendService {
         companyId,
         documentType,
         customerIdentification,
+        customerBranchCode,
       );
 
     if (!tercero) {

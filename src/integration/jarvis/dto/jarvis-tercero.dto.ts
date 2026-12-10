@@ -4,6 +4,8 @@ import { JarvisEntityType } from '../enums/jarvis-entity-type.enum';
 import { JarvisTaxRegime } from '../enums/jarvis-tax-regime.enum';
 
 export class CreateJarvisTerceroRequestDto {
+  @ApiPropertyOptional({ default: 0, minimum: 0, maximum: 2147483647, description: 'Sucursal numérica del tercero.' })
+  branch_code?: number;
   @ApiPropertyOptional({
     type: [String],
     maxItems: 10,
@@ -66,6 +68,8 @@ export class CreateJarvisTerceroRequestDto {
 }
 
 export class JarvisTerceroDto {
+  @ApiProperty({ default: 0, minimum: 0 })
+  branch_code: number;
   @ApiProperty({ type: [String] })
   copy_emails: string[];
   @ApiProperty()

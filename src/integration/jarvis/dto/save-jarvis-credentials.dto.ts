@@ -43,11 +43,10 @@ export class SaveJarvisCredentialsRequestDto {
   vat_regime: JarvisVatRegime;
 
   @ApiProperty({
-    enum: JarvisTaxResponsibility,
     example: JarvisTaxResponsibility.NOT_APPLICABLE,
-    description: 'Responsabilidad tributaria DIAN.',
+    description: 'Código de responsabilidad de la tabla maestra type_liabilities de NextPyme.',
   })
-  tax_responsibility: JarvisTaxResponsibility;
+  tax_responsibility: string;
 
   @ApiProperty({
     example: 'Consultoría en tecnologías de la información',

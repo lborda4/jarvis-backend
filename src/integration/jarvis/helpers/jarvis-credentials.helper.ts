@@ -7,14 +7,10 @@ import { normalizeInvoiceAppearance } from '../pdf/invoice-appearance';
 import { CompanyPersonType } from '../../../company/enums/company-person-type.enum';
 import { JarvisResolutionKind } from '../enums/jarvis-resolution-kind.enum';
 import { JarvisTaxRegime } from '../enums/jarvis-tax-regime.enum';
-import { JarvisTaxResponsibility } from '../enums/jarvis-tax-responsibility.enum';
 import { JarvisVatRegime } from '../enums/jarvis-vat-regime.enum';
 
 const JARVIS_TAX_REGIMES = new Set<string>(Object.values(JarvisTaxRegime));
 const JARVIS_VAT_REGIMES = new Set<string>(Object.values(JarvisVatRegime));
-const JARVIS_TAX_RESPONSIBILITIES = new Set<string>(
-  Object.values(JarvisTaxResponsibility),
-);
 
 function readString(
   raw: Record<string, unknown>,
@@ -150,9 +146,7 @@ export function normalizeJarvisCredentials(
     vat_regime: JARVIS_VAT_REGIMES.has(vatRegime)
       ? (vatRegime as JarvisVatRegime)
       : undefined,
-    tax_responsibility: JARVIS_TAX_RESPONSIBILITIES.has(taxResponsibility)
-      ? (taxResponsibility as JarvisTaxResponsibility)
-      : undefined,
+    tax_responsibility: taxResponsibility || undefined,
     country: readString(raw, 'country', 'country') || undefined,
     department: readString(raw, 'department', 'department') || undefined,
     municipality: readString(raw, 'municipality', 'municipality') || undefined,

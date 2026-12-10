@@ -144,6 +144,7 @@ export class JarvisController {
     return this.jarvisSetupService.saveCredentials(
       request,
       getAuthenticatedCompanyId(user),
+      user.userId,
     );
   }
 

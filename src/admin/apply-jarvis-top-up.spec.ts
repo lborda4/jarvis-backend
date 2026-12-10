@@ -51,7 +51,7 @@ it('acumula compras sucesivas en la empresa sin cambiar el plan, el inicio, el p
   const before = structuredClone(current());
   await apply('first-operation-0001');
   await apply('second-operation-001', ['documents_10']);
-  expect(assign.mock.calls.map(call => call[0])).toEqual([100, 10]);
+  expect(assign.mock.calls.map(call => call[0])).toEqual([151, 161]);
   expect(jarvisDocumentLimit(current())).toBe(160);
   expect(plan.documentLimit).toBe(50);
   expect(company.billingMonths).toBe(12);
@@ -70,6 +70,16 @@ it('no duplica la asignación ante reintentos concurrentes ni después de confir
   await expect(apply('same-operation-00001', ['documents_10'])).rejects.toThrow('otra recarga');
 });
 
+it('habilita en NextPyme el saldo total tras cada recarga más una sola reserva, descontando lo consumido', async () => {
+  const f = setup();
+  const apply = (id: string, codes: string[]) => applyJarvisTopUp(f.db as never, 'company', { operationId: id, topUpCodes: codes }, f.assign, undefined, undefined, async () => 20);
+  await apply('balance-operation-01', ['documents_250']);
+  expect(f.assign).toHaveBeenLastCalledWith(281);
+  await apply('balance-operation-02', ['documents_10']);
+  expect(f.assign).toHaveBeenLastCalledWith(291);
+  expect(jarvisDocumentLimit(f.current())).toBe(310);
+});
+
 it('incluye el paquete inicial pendiente una sola vez y no lo acredita dos veces en Jarvis', async () => {
   const { apply, assign, current, mutate } = setup();
   mutate({ pendingInitialDocuments: 51 });
@@ -78,7 +88,7 @@ it('incluye el paquete inicial pendiente una sola vez y no lo acredita dos veces
   expect(current().pendingInitialDocuments).toBe(0);
   expect(jarvisDocumentLimit(current())).toBe(150);
   await apply('following-operation1', ['documents_10']);
-  expect(assign).toHaveBeenLastCalledWith(10);
+  expect(assign).toHaveBeenLastCalledWith(161);
   expect(jarvisDocumentLimit(current())).toBe(160);
 });
 

@@ -36,6 +36,7 @@ import { JarvisDocumentPreparationService } from './jarvis-document-preparation.
 import { JarvisInvoiceSendService } from './jarvis-invoice-send.service';
 import { JarvisResolutionParserService } from './jarvis-resolution-parser.service';
 import { JarvisSetupService } from './jarvis-setup.service';
+import { JarvisInitialPackageService } from './jarvis-initial-package.service';
 import { JarvisSupportDocumentSendService } from './jarvis-support-document-send.service';
 import { JarvisTaxesService } from './jarvis-taxes.service';
 import { JarvisTercerosService } from './jarvis-terceros.service';
@@ -71,6 +72,7 @@ import { JarvisTercerosRepository } from './repositories/jarvis-terceros.reposit
     JarvisPaymentMethodsService,
     JarvisInvoiceHistoryService,
     JarvisSetupService,
+    JarvisInitialPackageService,
     JarvisTercerosService,
     JarvisTaxesService,
     JarvisDocumentPreparationService,

@@ -4,6 +4,7 @@ import { Company } from '../company/entities/company.entity';
 import { CompanyPersonType } from '../company/enums/company-person-type.enum';
 import { Integration } from '../integration/entities/integration.entity';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
+import { listJarvisTopUps } from '../plan/jarvis-top-ups';
 
 function setup(documentLimit: number | null = 20) {
   const plan = { id: 'jarvis-plan', provider: IntegrationProvider.JARVIS, documentLimit };
@@ -64,7 +65,7 @@ describe('Cupo inicial Jarvis y reserva NextPyme', () => {
     Object.assign(plan, { commercialTerms: { billingMonths: 12, modules: ['BILLING'], employeeLimit: null } });
     const result = await service.createCompany({ ...request, jarvisTopUpCodes: ['documents_100'] }, 'admin');
     expect(nextPyme.assignDocumentPackage).toHaveBeenCalledWith(expect.objectContaining({ absolut_documents: 151 }), 'jarvis-token');
-    expect(result.company.integrations[0].topUpOperations).toEqual([expect.objectContaining({ status: 'APPLIED', topUps: [expect.objectContaining({ units: 100, priceCop: 149900 })] })]);
+    expect(result.company.integrations[0].topUpOperations).toEqual([expect.objectContaining({ status: 'APPLIED', topUps: [expect.objectContaining({ units: 100, priceCop: listJarvisTopUps().find(item => item.code === 'documents_100')!.priceCop })] })]);
     expect(plan.documentLimit).toBe(50);
   });
   it.each([20, 100])('habilita el cupo de %s más uno sin aumentar el límite de Jarvis', async (limit) => {
@@ -104,7 +105,7 @@ describe('Cupo inicial Jarvis y reserva NextPyme', () => {
     Object.assign(plan, { commercialTerms: { priceCop: 230000, billingMonths: 12, employeeLimit: 2, modules: ['BILLING', 'PAYROLL'] } });
     const result = await service.createCompany({ ...request, nextPymeToken: undefined, jarvisTopUpCodes: ['documents_100', 'payroll_5'] }, 'admin');
     expect(result.company.integrations[0].commercialTopUps).toEqual([
-      expect.objectContaining({ code: 'documents_100', priceCop: 149900 }), expect.objectContaining({ code: 'payroll_5', priceCop: 88000 }),
+      expect.objectContaining({ code: 'documents_100', priceCop: listJarvisTopUps().find(item => item.code === 'documents_100')!.priceCop }), expect.objectContaining({ code: 'payroll_5', priceCop: 88000 }),
     ]);
     expect(result.company.integrations[0].plan?.commercialTerms?.priceCop).toBe(230000);
     expect(nextPyme.assignDocumentPackage).not.toHaveBeenCalled();

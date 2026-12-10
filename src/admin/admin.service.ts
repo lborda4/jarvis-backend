@@ -263,7 +263,8 @@ export class AdminService {
 
   async applyCompanyJarvisTopUp(companyId: string, request: ApplyJarvisTopUpRequest, expected?: { planId: string; cycleId: string | null }) {
     const operation = await applyJarvisTopUp(this.dataSource, companyId, request,
-      documents => this.assignNextPymePackage(companyId, { documents }), undefined, expected);
+      documents => this.assignNextPymePackage(companyId, { documents }), undefined, expected,
+      async () => (await this.planSubscriptionService.getSubscription(companyId, IntegrationProvider.JARVIS)).documentsUsed);
     return { ...await this.companyCommercialState(companyId), operation };
   }
 
@@ -275,7 +276,8 @@ export class AdminService {
     if (!company?.nextPymeToken?.trim() || period.expired || period.notStarted) return;
     const cycleId = integration.jarvisDocumentCycle.id;
     await applyJarvisTopUp(this.dataSource, companyId, { operationId: `plan-${cycleId}`, topUpCodes: [] },
-      documents => this.assignNextPymePackage(companyId, { documents }), cycleId);
+      documents => this.assignNextPymePackage(companyId, { documents }), cycleId, undefined,
+      async () => (await this.planSubscriptionService.getSubscription(companyId, IntegrationProvider.JARVIS)).documentsUsed);
   }
 
   private async assignNextPymePackageForNit(companyNit: string, documents: number) {

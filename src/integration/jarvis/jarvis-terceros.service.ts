@@ -31,6 +31,7 @@ import {
 } from './dto/jarvis-tercero.dto';
 import { JarvisTercero } from './entities/jarvis-tercero.entity';
 import { JarvisDocumentType } from './enums/jarvis-document-type.enum';
+import { jarvisBranchCode } from './helpers/jarvis-branch-code';
 import { JarvisEntityType } from './enums/jarvis-entity-type.enum';
 import { JarvisTaxRegime } from './enums/jarvis-tax-regime.enum';
 import { normalizeJarvisCredentials } from './helpers/jarvis-credentials.helper';
@@ -185,6 +186,7 @@ export class JarvisTercerosService {
       ? await this.jarvisTercerosRepository.findByIdAndCompany(terceroId, trimmedCompanyId)
       : null;
     if (terceroId !== undefined && !target) throw new NotFoundException('El tercero no existe para esta empresa.');
+    const branchCode = jarvisBranchCode(request.branch_code, target?.branchCode ?? 0);
 
     const documentType = normalizeSupportDocumentType(request.document_type);
     if (!VALID_DOCUMENT_TYPES.has(documentType)) {
@@ -221,11 +223,12 @@ export class JarvisTercerosService {
         trimmedCompanyId,
         documentType,
         documentNumber,
+        branchCode,
       );
 
     if (existing && (terceroId === undefined || existing.id !== terceroId)) {
       throw new ConflictException(
-        'Ya existe un tercero con ese tipo y número de documento.',
+        `El tercero ya está creado con ese tipo y número de documento y la sucursal ${branchCode}.`,
       );
     }
 
@@ -245,6 +248,7 @@ export class JarvisTercerosService {
         integrationId: integration.id,
         documentType,
         documentNumber,
+        branchCode,
         checkDigit: request.check_digit?.trim() || null,
         name,
         entityType: entityType ?? null,
@@ -257,9 +261,15 @@ export class JarvisTercerosService {
         municipalityId,
         typeRegimeId,
       };
-    const tercero = await this.jarvisTercerosRepository.save(
-      target ? Object.assign(target, data) : this.jarvisTercerosRepository.create(data),
-    );
+    let tercero: JarvisTercero;
+    try {
+      tercero = await this.jarvisTercerosRepository.save(target ? Object.assign(target, data) : this.jarvisTercerosRepository.create(data));
+    } catch (error) {
+      const database = (error as { driverError?: { code?: string; constraint?: string } }).driverError;
+      if (database?.code === '23505' && database.constraint === 'IDX_jarvis_terceros_company_document')
+        throw new ConflictException(`El tercero ya está creado con ese tipo y número de documento y la sucursal ${branchCode}.`);
+      throw error;
+    }
 
     return {
       success: true,
@@ -561,6 +571,7 @@ export class JarvisTercerosService {
       address: tercero.address,
       municipality_id: tercero.municipalityId,
       type_regime_id: tercero.typeRegimeId,
+      branch_code: tercero.branchCode ?? 0,
       payment_method_id: tercero.paymentMethodId ?? null,
       type_regime_name: typeRegimeName ?? null,
       created_at: tercero.createdAt.toISOString(),

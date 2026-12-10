@@ -9,7 +9,6 @@ import {
 import { IntegrationsRepository } from '../repositories/integrations.repository';
 import { JarvisResolutionKind } from './enums/jarvis-resolution-kind.enum';
 import { JarvisTaxRegime } from './enums/jarvis-tax-regime.enum';
-import { JarvisTaxResponsibility } from './enums/jarvis-tax-responsibility.enum';
 import { JarvisVatRegime } from './enums/jarvis-vat-regime.enum';
 import { JarvisCredentialsStatusResponseDto } from './dto/jarvis-credentials-status.dto';
 import {
@@ -32,6 +31,7 @@ import {
   normalizeJarvisCredentials,
 } from './helpers/jarvis-credentials.helper';
 import { NextPymeMasterCatalogService } from './nextpyme/nextpyme-master-catalog.service';
+import { JarvisInitialPackageService } from './jarvis-initial-package.service';
 import {
   NEXTPYME_UNKNOWN_TYPE_DOCUMENT_ID,
   NextPymeApiClient,
@@ -40,9 +40,6 @@ import {
 
 const VALID_TAX_REGIMES = new Set<string>(Object.values(JarvisTaxRegime));
 const VALID_VAT_REGIMES = new Set<string>(Object.values(JarvisVatRegime));
-const VALID_TAX_RESPONSIBILITIES = new Set<string>(
-  Object.values(JarvisTaxResponsibility),
-);
 const VALID_RESOLUTION_KINDS = new Set<string>(
   Object.values(JarvisResolutionKind),
 );
@@ -70,11 +67,13 @@ export class JarvisSetupService {
     private readonly planSubscriptionService: PlanSubscriptionService,
     private readonly nextPymeApiClient: NextPymeApiClient,
     private readonly nextPymeMasterCatalogService: NextPymeMasterCatalogService,
+    private readonly initialPackage: JarvisInitialPackageService,
   ) {}
 
   async saveCredentials(
     request: SaveJarvisCredentialsRequestDto,
     companyId: string,
+    userId = '',
   ): Promise<SaveJarvisCredentialsResponseDto> {
     const trimmedCompanyId = companyId?.trim();
     const person_type = request.person_type;
@@ -99,7 +98,7 @@ export class JarvisSetupService {
       ? request.tax_regime : request.vat_regime === JarvisVatRegime.NON_RESPONSIBLE
         ? JarvisTaxRegime.VAT_NON_RESPONSIBLE : JarvisTaxRegime.VAT_RESPONSIBLE;
     const vat_regime = tax_regime === JarvisTaxRegime.VAT_NON_RESPONSIBLE ? JarvisVatRegime.NON_RESPONSIBLE : JarvisVatRegime.RESPONSIBLE;
-    const tax_responsibility = request.tax_responsibility;
+    const tax_responsibility = typeof request.tax_responsibility === 'string' ? request.tax_responsibility.trim() : '';
     const country = request.country?.trim();
     const department = request.department?.trim();
     const municipality = request.municipality?.trim();
@@ -130,10 +129,7 @@ export class JarvisSetupService {
       );
     }
 
-    if (
-      !tax_responsibility ||
-      !VALID_TAX_RESPONSIBILITIES.has(tax_responsibility)
-    ) {
+    if (!tax_responsibility) {
       throw new BadRequestException(
         'Debe seleccionar una responsabilidad tributaria válida.',
       );
@@ -228,6 +224,7 @@ export class JarvisSetupService {
     }
 
     this.nextPymeMasterCatalogService.invalidateResolutionsCache(trimmedCompanyId);
+    await this.initialPackage.complete(trimmedCompanyId, userId);
     return {
       success: true,
       business_name,

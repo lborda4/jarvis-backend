@@ -25,7 +25,11 @@ function setup() {
       return Promise.resolve(data);
     }),
   };
-  const catalogs = { getPaymentMethods: jest.fn().mockResolvedValue(master) };
+  const catalogs = {
+    getPaymentMethods: jest.fn().mockResolvedValue(master),
+    getTypeRegimes: jest.fn().mockResolvedValue([{ id: 2, code: '49', name: 'No responsable' }]),
+    getTypeLiabilities: jest.fn().mockResolvedValue([{ id: 117, code: 'R-99-PN', name: 'No responsable' }]),
+  };
   const service = new JarvisTercerosService(
     {
       findByCompanyAndProvider: jest

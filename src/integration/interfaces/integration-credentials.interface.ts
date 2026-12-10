@@ -30,7 +30,6 @@ export interface SiigoCredentials {
 
 import { JarvisResolutionKind } from '../jarvis/enums/jarvis-resolution-kind.enum';
 import { JarvisTaxRegime } from '../jarvis/enums/jarvis-tax-regime.enum';
-import { JarvisTaxResponsibility } from '../jarvis/enums/jarvis-tax-responsibility.enum';
 import { JarvisVatRegime } from '../jarvis/enums/jarvis-vat-regime.enum';
 
 export interface JarvisDianResolution {
@@ -72,7 +71,8 @@ export interface JarvisCredentials {
   economic_activity?: string;
   tax_regime?: JarvisTaxRegime;
   vat_regime?: JarvisVatRegime;
-  tax_responsibility?: JarvisTaxResponsibility;
+  /** Código devuelto por type_liabilities de NextPyme. */
+  tax_responsibility?: string;
   country?: string;
   department?: string;
   municipality?: string;

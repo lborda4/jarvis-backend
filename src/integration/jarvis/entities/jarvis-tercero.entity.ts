@@ -1,5 +1,6 @@
 import {
   Column,
+  Check,
   CreateDateColumn,
   Entity,
   Index,
@@ -18,9 +19,11 @@ import { JarvisTaxRegime } from '../enums/jarvis-tax-regime.enum';
   'companyId',
   'documentType',
   'documentNumber',
+  'branchCode',
 ], {
   unique: true,
 })
+@Check('CHK_jarvis_terceros_branch_code', '"branch_code" >= 0')
 export class JarvisTercero {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -36,6 +39,9 @@ export class JarvisTercero {
 
   @Column({ name: 'document_number', type: 'varchar', length: 32 })
   documentNumber: string;
+
+  @Column({ name: 'branch_code', type: 'int', default: 0 })
+  branchCode: number;
 
   @Column({ name: 'check_digit', type: 'varchar', length: 2, nullable: true })
   checkDigit: string | null;
