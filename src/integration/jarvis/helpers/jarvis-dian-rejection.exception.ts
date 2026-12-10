@@ -1,4 +1,4 @@
-import { BadGatewayException } from '@nestjs/common';
+import { JarvisDocumentRejectionException } from './jarvis-document-rejection.exception';
 
 /** Only a definitive DIAN rejection permits correcting and retrying the reserved number. */
-export class JarvisDianRejectionException extends BadGatewayException {}
+export class JarvisDianRejectionException extends JarvisDocumentRejectionException {}

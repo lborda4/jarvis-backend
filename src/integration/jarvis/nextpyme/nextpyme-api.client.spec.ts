@@ -1,5 +1,6 @@
 import { of, throwError } from 'rxjs';
 import { NextPymeApiClient } from './nextpyme-api.client';
+import { JarvisDocumentRejectionException } from '../helpers/jarvis-document-rejection.exception';
 
 describe('NextPyme company authentication', () => {
   it('descarga el XML por la ruta solicitada usando el token de la empresa', async () => {
@@ -250,6 +251,27 @@ describe('NextPymeApiClient.createInvoice', () => {
   let consoleSpy: jest.SpyInstance;
   beforeEach(() => { consoleSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined); });
   afterEach(() => { consoleSpy.mockRestore(); });
+
+  it.each([400, 401, 403, 422])('identifica un rechazo de entrada HTTP %s que permite corregir el borrador', async status => {
+    const { client, httpService } = buildClient();
+    httpService.post.mockReturnValue(of({ status, data: { errors: { number: ['El número es obligatorio.'], prefix: ['El prefijo es obligatorio.'] } } }));
+    await expect(client.createInvoice(payload, 'company-token')).rejects.toBeInstanceOf(JarvisDocumentRejectionException);
+  });
+
+  it.each([409, 500, 502, 503])('no confunde una respuesta HTTP %s incierta con una validación corregible', async status => {
+    const { client, httpService } = buildClient();
+    httpService.post.mockReturnValue(of({ status, data: { errors: { number: ['Error'] } } }));
+    const error = await client.createInvoice(payload, 'company-token').catch(error => error);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(JarvisDocumentRejectionException);
+  });
+
+  it('un timeout conserva la necesidad de confirmar el resultado del envío', async () => {
+    const { client, httpService } = buildClient();
+    httpService.post.mockReturnValue(throwError(() => new Error('timeout')));
+    const error = await client.createInvoice(payload, 'company-token').catch(error => error);
+    expect(error).not.toBeInstanceOf(JarvisDocumentRejectionException);
+  });
 
   it('usa el token de cada empresa sin reemplazarlo por el global', async () => {
     const { client, httpService } = buildClient();

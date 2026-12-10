@@ -6,6 +6,7 @@ import { BadGatewayException } from '@nestjs/common';
 
 import { JarvisInvoiceSendService } from './jarvis-invoice-send.service';
 import { JarvisDianRejectionException } from './helpers/jarvis-dian-rejection.exception';
+import { JarvisDocumentRejectionException } from './helpers/jarvis-document-rejection.exception';
 import { JarvisSupportDocumentSendService } from './jarvis-support-document-send.service';
 import { ElectronicDocumentType } from '../../electronic-document/enums/electronic-document-type.enum';
 
@@ -129,6 +130,19 @@ describe('JarvisInvoiceSendService token de la empresa', () => {
     const draftId = '11111111-1111-4111-8111-111111111111';
     await expect(service.createAndSendInvoice({ ...request, draftId }, 'company-1')).rejects.toThrow('timeout');
     expect(draftNumbering.fail).toHaveBeenCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, draftId, true);
+  });
+
+  it('permite corregir y reenviar el borrador con el mismo número tras una validación rechazada', async () => {
+    const { service, request, client, draftNumbering, history } = setup();
+    client.createInvoice.mockRejectedValueOnce(new JarvisDocumentRejectionException('number: El número es obligatorio.'));
+    const draftId = '11111111-1111-4111-8111-111111111111';
+    await expect(service.createAndSendInvoice({ ...request, draftId }, 'company-1')).rejects.toThrow('obligatorio');
+    expect(draftNumbering.fail).toHaveBeenCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, draftId, false);
+    expect(draftNumbering.complete).not.toHaveBeenCalled();
+    expect(history.record).not.toHaveBeenCalled();
+    await service.createAndSendInvoice({ ...request, draftId }, 'company-1');
+    expect(client.createInvoice.mock.calls.map(call => call[0].number)).toEqual([1, 1]);
+    expect(draftNumbering.complete).toHaveBeenCalled();
   });
 
   it('permite corregir el mismo borrador cuando la DIAN confirma un rechazo', async () => {

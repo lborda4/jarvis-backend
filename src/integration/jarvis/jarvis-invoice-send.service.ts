@@ -53,7 +53,7 @@ import { JarvisInvoiceHistoryService } from './jarvis-invoice-history.service';
 import { JarvisInvoicePdfService } from './jarvis-invoice-pdf.service';
 import { JarvisSetupService } from './jarvis-setup.service';
 import { JarvisDraftNumberingService } from './jarvis-draft-numbering.service';
-import { JarvisDianRejectionException } from './helpers/jarvis-dian-rejection.exception';
+import { JarvisDocumentRejectionException } from './helpers/jarvis-document-rejection.exception';
 import { NextPymeApiClient } from './nextpyme/nextpyme-api.client';
 import { NextPymeMasterCatalogService } from './nextpyme/nextpyme-master-catalog.service';
 
@@ -849,7 +849,7 @@ export class JarvisInvoiceSendService {
           };
     } catch (error) {
       if (reservedDraft && request.draftId) {
-        try { await this.draftNumbering.fail(companyId, kind, request.draftId, providerAttempted && !(error instanceof JarvisDianRejectionException)); }
+        try { await this.draftNumbering.fail(companyId, kind, request.draftId, providerAttempted && !(error instanceof JarvisDocumentRejectionException)); }
         catch (reservationError) { this.logger.error('No se pudo actualizar el estado de la reserva del borrador.', reservationError); }
       }
       this.logger.error(

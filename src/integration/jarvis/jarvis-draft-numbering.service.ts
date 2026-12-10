@@ -76,8 +76,10 @@ export class JarvisDraftNumberingService {
       WHERE company_id=$1 AND document_kind=$2 AND prefix=$3 AND (number=$4 OR number=CONCAT($3,$4)) LIMIT 1`,
       [companyId, kind, reserved.prefix, String(reserved.number)]);
     if (used || reserved.status !== 'RESERVED') throw new ConflictException('Este consecutivo ya fue enviado o tiene un envío por confirmar. Revisa el historial antes de continuar.');
-    const [claimed] = await this.source.query(`UPDATE jarvis_document_number_reservations SET status='SENDING'
+    // TypeORM returns [rows, affectedCount] for PostgreSQL UPDATE queries.
+    const [claimedRows] = await this.source.query(`UPDATE jarvis_document_number_reservations SET status='SENDING'
       WHERE draft_id=$1 AND company_id=$2 AND document_kind=$3 AND status='RESERVED' RETURNING *`, [draftId, companyId, kind]);
+    const [claimed] = claimedRows;
     if (!claimed) throw new ConflictException('El borrador ya tiene un envío en curso.');
     return this.map(claimed);
   }

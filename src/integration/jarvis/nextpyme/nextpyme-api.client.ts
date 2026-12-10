@@ -7,6 +7,7 @@ import { parseJarvisCertificateTerm, type JarvisCertificateTerm } from '../../..
 import { parseRadianEventResult, type RadianEventResult } from './nextpyme-radian-result';
 import { extractNextPymeInvoiceXml } from './nextpyme-invoice-xml.helper';
 import { JarvisDianRejectionException } from '../helpers/jarvis-dian-rejection.exception';
+import { JarvisDocumentRejectionException } from '../helpers/jarvis-document-rejection.exception';
 import {
   BadGatewayException,
   Injectable,
@@ -1130,6 +1131,16 @@ export class NextPymeApiClient {
 
       if (response.status < 200 || response.status >= 300) {
         const detail = this.extractErrorMessage(response.data);
+        const body = response.data as UnknownRecord | null;
+        const fieldErrors = body?.errors;
+        // Authentication and structured input validation reject the request before issuance.
+        // Gateways, duplicates (409), timeouts and unconfirmed responses remain uncertain.
+        if ((response.status === 401 || response.status === 403 ||
+            ((response.status === 400 || response.status === 422) &&
+              fieldErrors && typeof fieldErrors === 'object' && !Array.isArray(fieldErrors) && Object.keys(fieldErrors).length > 0)) &&
+            parseDianValidationResult(response.data)?.isValid !== true) {
+          throw new JarvisDocumentRejectionException(detail || `No se pudo crear ${documentLabelForErrors}. Revisa los datos y vuelve a intentarlo.`);
+        }
         throw new BadGatewayException(
           detail ||
             `No se pudo crear ${documentLabelForErrors} (código ${response.status}).`,
@@ -1137,11 +1148,6 @@ export class NextPymeApiClient {
       }
 
       const data = (response.data as UnknownRecord) ?? {};
-      if ((endpointPath === 'invoice' || requireDianConfirmation) && data.success === false) {
-        throw new BadGatewayException(
-          this.extractErrorMessage(data) || `NextPyme rechazó ${documentLabelForErrors}.`,
-        );
-      }
       const dianValidation = parseDianValidationResult(data);
 
       if (dianValidation?.isValid === false) {
@@ -1162,6 +1168,11 @@ export class NextPymeApiClient {
         );
       }
 
+      if ((endpointPath === 'invoice' || requireDianConfirmation) && data.success === false) {
+        throw new BadGatewayException(
+          this.extractErrorMessage(data) || `NextPyme rechazó ${documentLabelForErrors}.`,
+        );
+      }
       if ((endpointPath === 'invoice' || requireDianConfirmation) && dianValidation?.isValid !== true) {
         throw new BadGatewayException(
           `Hubo un error al crear ${documentLabelForErrors}: NextPyme no confirmó IsValid=true en la respuesta de la DIAN.`,

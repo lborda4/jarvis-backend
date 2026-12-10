@@ -70,9 +70,15 @@ it('rechaza un rango agotado antes de guardar una reserva', async () => {
 });
 
 it('permite emitir un número anterior reservado y reclama el envío de forma atómica', async () => {
-  const { query, service } = setup(); query.mockResolvedValueOnce([row]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...row, status: 'SENDING' }]);
-  expect((await service.claim('company', Kind.ELECTRONIC_INVOICE, 'draft')).number).toBe(5);
+  const { query, service } = setup(); query.mockResolvedValueOnce([row]).mockResolvedValueOnce([]).mockResolvedValueOnce([[{ ...row, status: 'SENDING' }], 1]);
+  expect(await service.claim('company', Kind.ELECTRONIC_INVOICE, 'draft')).toEqual({ prefix: 'FE', number: 5, formNumber: 'resolution', toNumber: 100, status: 'SENDING' });
   expect(query.mock.calls[2][0]).toContain("AND status='RESERVED' RETURNING");
+});
+
+it('rechaza una reclamación concurrente cuando UPDATE devuelve cero filas con el formato real de TypeORM', async () => {
+  const { query, service } = setup();
+  query.mockResolvedValueOnce([row]).mockResolvedValueOnce([]).mockResolvedValueOnce([[], 0]);
+  await expect(service.claim('company', Kind.ELECTRONIC_INVOICE, 'draft')).rejects.toThrow('envío en curso');
 });
 
 it.each(['SENDING', 'SENT', 'UNCERTAIN'])('bloquea el segundo envío para estado %s', async status => {
