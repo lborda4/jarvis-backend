@@ -226,6 +226,10 @@ export class JarvisInvoiceSendService {
       );
     }
 
+    if (documentType === 'NIT' && !/^[0-9]$/.test(String(tercero.checkDigit ?? '').trim())) {
+      throw new BadRequestException('El tercero con NIT debe tener un dígito de verificación (DV). Completa o corrige el DV en sus datos antes de enviar la factura.');
+    }
+
     const company = await this.companiesRepository.findById(companyId);
     if (!company) throw new NotFoundException('Empresa no encontrada.');
     const companyToken = company.nextPymeToken?.trim();

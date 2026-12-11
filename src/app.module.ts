@@ -22,6 +22,7 @@ import { InvoicesModule } from './invoices/invoices.module';
 import { AdminModule } from './admin/admin.module';
 import { BoldModule } from './bold/bold.module';
 import { ProductsModule } from './products/products.module';
+import { QuotationsModule } from './quotations/quotations.module';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { ProductsModule } from './products/products.module';
     AdminModule,
     BoldModule,
     ProductsModule,
+    QuotationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

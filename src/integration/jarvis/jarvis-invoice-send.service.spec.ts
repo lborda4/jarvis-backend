@@ -82,7 +82,7 @@ function setup(
     }),
   };
   const draftNumbering = { lastReserved: jest.fn().mockResolvedValue(0), claim: jest.fn().mockResolvedValue({ prefix: 'FVJ', number: 1, formNumber: '18764113677438', status: 'SENDING' }), complete: jest.fn(), fail: jest.fn() };
-  const findThirdParty = jest.fn().mockResolvedValue(tercero);
+  const findThirdParty = jest.fn().mockResolvedValue({ checkDigit: '1', ...tercero });
   const service = new JarvisInvoiceSendService(
     dataSource as never,
     integrations as never,
@@ -122,6 +122,20 @@ describe('JarvisInvoiceSendService token de la empresa', () => {
     draftNumbering.claim.mockRejectedValue(new Error('Envío por confirmar'));
     await expect(service.createAndSendInvoice({ ...request, draftId: '11111111-1111-4111-8111-111111111111' }, 'company-1')).rejects.toThrow('Envío por confirmar');
     expect(client.createInvoice).not.toHaveBeenCalled();
+  });
+
+  it.each([null, undefined, '', ' ', '12', 'x'])('bloquea NIT con DV %s antes de reservar o contactar a NextPyme', async checkDigit => {
+    const { service, request, client, draftNumbering, numbering } = setup('company-token', { name: 'Cliente', checkDigit });
+    await expect(service.createAndSendInvoice({ ...request, draftId: '11111111-1111-4111-8111-111111111111' }, 'company-1')).rejects.toThrow('dígito de verificación');
+    expect(client.createInvoice).not.toHaveBeenCalled();
+    expect(draftNumbering.claim).not.toHaveBeenCalled();
+    expect(numbering.allocateResolutionNumber).not.toHaveBeenCalled();
+  });
+
+  it('acepta cero como DV válido', async () => {
+    const { service, request, client } = setup('company-token', { name: 'Cliente', checkDigit: '0' });
+    await service.createAndSendInvoice(request, 'company-1');
+    expect(client.createInvoice).toHaveBeenCalledWith(expect.objectContaining({ customer: expect.objectContaining({ dv: '0' }) }), 'company-token');
   });
 
   it('marca incierta la reserva si NextPyme no confirma la respuesta', async () => {

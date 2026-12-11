@@ -5,10 +5,10 @@ import type { CommissionClass } from './advisor-sale.entity';
 import { SeedJeniusCommissionCatalog1796000000000 } from '../migrations/1796000000000-SeedJeniusCommissionCatalog';
 
 const canonical = (value: string): CommissionClass => value === 'BASICA' ? 'BASIC' : value as CommissionClass;
-it('matches every recharge class and price in the supplied workbook', () => {
+it('preserves the original commission classes with current portfolio prices', () => {
   const expected = jeniusWorkbook.products.filter(item => item.name.startsWith('Recarga')).map(item => ({
     code: `${item.name.includes('empleado') ? 'payroll' : 'documents'}_${item.name.match(/\d+/)![0]}`,
-    priceCop: item.priceCop, commissionClass: canonical(item.class),
+    priceCop: item.name === 'Recarga 250' ? 275000 : item.name === 'Recarga 500' ? 400000 : item.priceCop, commissionClass: canonical(item.class),
   }));
   expect(listJarvisTopUps().map(({ code, priceCop, commissionClass }) => ({ code, priceCop, commissionClass }))).toEqual(expected);
 });

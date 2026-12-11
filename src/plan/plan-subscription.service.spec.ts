@@ -10,6 +10,46 @@ import { listJarvisTopUps } from './jarvis-top-ups';
 const COMPANY_ID = 'company-1';
 
 describe('recargas acumulativas de Jarvis', () => {
+  it('cuenta el ajuste manual de -9 como consumo y conserva el cupo comprado de 50', async () => {
+    const integration = buildIntegration({ provider: IntegrationProvider.JARVIS,
+      jarvisDocumentCycle: { id: 'current', startedAt: '2026-01-01T00:00:00Z' },
+      topUpOperations: [{ id: 'manual-debit', cycleId: 'current', status: 'APPLIED',
+        periodStart: '2025-12-31', createdAt: '2026-01-01T12:00:00Z',
+        topUps: [{ code: 'manual_minus_9', name: 'Corrección manual', kind: 'DOCUMENTS', units: -9, priceCop: 0 }] }],
+    });
+    integration.plan!.documentLimit = 50;
+    const service = buildService(integration, 0);
+    expect(await service.getSubscription(COMPANY_ID, IntegrationProvider.JARVIS))
+      .toMatchObject({ documentLimit: 50, documentsUsed: 9, remaining: 41 });
+    expect(await service.resolveAllowedQuantity({ companyId: COMPANY_ID, provider: IntegrationProvider.JARVIS,
+      documentType: ElectronicDocumentType.SUPPORT_DOCUMENT, requestedQuantity: 50 }))
+      .toEqual({ allowed: 41, documentLimit: 50, documentsUsed: 9 });
+
+    // Real emissions keep consuming capacity in addition to the manual debit.
+    expect(await buildService(integration, 4).getSubscription(COMPANY_ID, IntegrationProvider.JARVIS))
+      .toMatchObject({ documentLimit: 50, documentsUsed: 13, remaining: 37 });
+    integration.topUpOperations.push({ id: 'recharge', cycleId: 'current', status: 'APPLIED',
+      periodStart: '2025-12-31', createdAt: '2026-01-02T12:00:00Z', topUps: [listJarvisTopUps()[3]] });
+    expect(await service.getSubscription(COMPANY_ID, IntegrationProvider.JARVIS))
+      .toMatchObject({ documentLimit: 150, documentsUsed: 9, remaining: 141 });
+  });
+
+  it.each([
+    { status: 'FAILED' as const, cycleId: 'current' },
+    { status: 'UNCERTAIN' as const, cycleId: 'current' },
+    { status: 'APPLIED' as const, cycleId: 'previous' },
+  ])('ignora ajustes manuales fuera del ciclo o sin confirmar: %j', async ({ status, cycleId }) => {
+    const integration = buildIntegration({ provider: IntegrationProvider.JARVIS,
+      jarvisDocumentCycle: { id: 'current', startedAt: '2026-01-01T00:00:00Z' },
+      topUpOperations: [{ id: 'manual-debit', cycleId, status,
+        periodStart: '2025-12-31', createdAt: '2026-01-01T12:00:00Z',
+        topUps: [{ code: 'manual_minus_9', name: 'Corrección manual', kind: 'DOCUMENTS', units: -9, priceCop: 0 }] }],
+    });
+    integration.plan!.documentLimit = 50;
+    expect(await buildService(integration, 0).getSubscription(COMPANY_ID, IntegrationProvider.JARVIS))
+      .toMatchObject({ documentLimit: 50, documentsUsed: 0, remaining: 50 });
+  });
+
   it('muestra el plan de 50 y los 250 del pedido inicial antes de registrar pagos o activar NextPyme', async () => {
     const integration = buildIntegration({ provider: IntegrationProvider.JARVIS, pendingInitialDocuments: 51,
       commercialTopUps: listJarvisTopUps().filter(item => item.code === 'documents_250'), topUpOperations: [],

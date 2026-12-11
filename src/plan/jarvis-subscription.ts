@@ -50,10 +50,17 @@ export function jarvisDocumentLimit(integration: Integration): number | null {
   const base = integration.plan?.documentLimit ?? null;
   if (base === null) return null;
   const credits = jarvisAppliedTopUps(integration)
-    .filter(item => item.kind === 'DOCUMENTS')
+    .filter(item => item.kind === 'DOCUMENTS' && item.units > 0)
     .reduce((sum, item) => sum + item.units, 0);
   const ordered = jarvisPendingInitialTopUps(integration).reduce((sum, item) => sum + item.units, 0);
   return base + credits + ordered;
+}
+
+/** Manual document debits consume capacity without reducing the purchased quota. */
+export function jarvisManualDocumentsUsed(integration: Integration): number {
+  return jarvisAppliedTopUps(integration)
+    .filter(item => item.kind === 'DOCUMENTS' && item.units < 0)
+    .reduce((sum, item) => sum - item.units, 0);
 }
 
 function jarvisAppliedTopUps(integration: Integration): JarvisTopUp[] {

@@ -7,6 +7,9 @@ import { configureBodyParsers } from './body-parsers';
 
 @Controller()
 class ParserTestController {
+  @Post('advisor/quotations/email')
+  quotation(@Body() body: { pdfBase64: string }) { return { length: body.pdfBase64.length }; }
+
   @Post('auth/login')
   login(@Body() body: { email?: string; password?: string }) {
     return { hasEmail: Boolean(body?.email), hasPassword: Boolean(body?.password) };
@@ -69,5 +72,11 @@ describe('lectura JSON de la API con límites especiales de nómina', () => {
   it('no aumenta el límite general del login', async () => {
     await request(app.getHttpServer()).post('/auth/login')
       .send({ email: 'test@example.com', password: 'x'.repeat(150 * 1024) }).expect(413);
+  });
+
+  it('permite el PDF de una cotización sin aumentar el límite de otras rutas', async () => {
+    const pdfBase64 = 'x'.repeat(200 * 1024);
+    await request(app.getHttpServer()).post('/advisor/quotations/email')
+      .send({ pdfBase64 }).expect(201).expect({ length: pdfBase64.length });
   });
 });

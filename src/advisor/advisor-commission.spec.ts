@@ -25,7 +25,7 @@ it('uses the class of each recharge, independently from the plan class', async (
   const topUp = { code: 'documents_10', name: '10 documentos', kind: 'DOCUMENTS' as const, units: 10, priceCop: 25000 };
   const catalog = listJarvisTopUps();
   expect(catalog.filter(item => item.kind === 'DOCUMENTS').map(item => [item.units, item.commissionClass, item.priceCop])).toEqual([
-    [10, 'PLUS', 25000], [25, 'PLUS', 45000], [50, 'PLUS', 80000], [100, 'PLUS', 150000], [250, 'PRO', 300000], [500, 'PRO', 480000],
+    [10, 'PLUS', 25000], [25, 'PLUS', 45000], [50, 'PLUS', 80000], [100, 'PLUS', 150000], [250, 'PRO', 275000], [500, 'PRO', 400000],
   ]);
   const proRecharge = catalog.find(item => item.code === 'payroll_11')!;
   const basicPlan = { ...plan, commissionClass: 'BASIC' as const };

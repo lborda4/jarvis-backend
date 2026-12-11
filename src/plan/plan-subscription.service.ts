@@ -21,7 +21,7 @@ import { IntegrationsRepository } from '../integration/repositories/integrations
 import { Plan } from './entities/plan.entity';
 import { SubscriptionStatus } from './enums/subscription-status.enum';
 import { PlansRepository } from './repositories/plans.repository';
-import { jarvisConsumptionStart, jarvisDocumentLimit, jarvisSubscriptionPeriod } from './jarvis-subscription';
+import { jarvisConsumptionStart, jarvisDocumentLimit, jarvisManualDocumentsUsed, jarvisSubscriptionPeriod } from './jarvis-subscription';
 import { assignJarvisCertificateTerm, type JarvisCertificateTerm } from './jarvis-certificate-term';
 import { isSiigoTokenPlan } from './siigo-token-plan';
 import { subscriptionAccess } from './subscription-access';
@@ -263,7 +263,7 @@ export class PlanSubscriptionService {
 
     const startedAt = isJarvis ? jarvisConsumptionStart(integration) : integration.subscriptionStartedAt ?? integration.createdAt;
     const documentsUsed = isJarvis
-      ? await this.countJarvisBillableDocuments(companyId, startedAt)
+      ? await this.countJarvisBillableDocuments(companyId, startedAt) + jarvisManualDocumentsUsed(integration)
       : await this.countDocumentsSince(
           companyId,
           documentType,
@@ -455,7 +455,7 @@ export class PlanSubscriptionService {
           return [type, { documentLimit, documentsUsed, remaining: documentLimit === null ? null : Math.max(0, documentLimit - documentsUsed) }];
         })) : undefined;
     const documentsUsed = isJarvis
-      ? inactive ? 0 : await this.countJarvisBillableDocuments(integration.companyId, startedAt)
+      ? inactive ? 0 : await this.countJarvisBillableDocuments(integration.companyId, startedAt) + jarvisManualDocumentsUsed(integration)
       : usagePerType.reduce((sum, count) => sum + count, 0);
     const quotaValues = documentQuotas ? Object.values(documentQuotas) : [];
     const documentLimit = documentQuotas

@@ -3,6 +3,7 @@ import type { Plan } from './entities/plan.entity';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 import type { CommissionClass } from '../advisor/advisor-sale.entity';
 import { TOP_UP_CLASSES } from '../advisor/commission-catalog';
+import { JARVIS_DOCUMENT_PRICES, JARVIS_PAYROLL_PRICES } from './jarvis-portfolio-prices';
 
 export interface JarvisTopUp {
   commissionClass?: CommissionClass;
@@ -13,11 +14,11 @@ export interface JarvisTopUp {
   priceCop: number;
 }
 
-/** JARVIS Calculadora de comisiones.xlsx, Comisiones C10:C28. One-time prices, separate from the annual plan. */
+/** PORTAFOLIO INICIAL.xlsx, Recargas. Preserve the existing sales offerings and commission classes. */
 const CATALOG: readonly JarvisTopUp[] = [
-  ...([[10, 25000], [25, 45000], [50, 80000], [100, 150000], [250, 300000], [500, 480000]] as const)
+  ...JARVIS_DOCUMENT_PRICES.filter(([units]) => [10, 25, 50, 100, 250, 500].includes(units))
     .map(([units, priceCop]) => ({ code: `documents_${units}`, name: `Recarga ${units} documentos`, kind: 'DOCUMENTS' as const, units, priceCop })),
-  ...([[1, 20000], [2, 38000], [3, 55000], [4, 72000], [5, 88000], [6, 104000], [7, 119000], [8, 134000], [9, 148000], [10, 162000], [11, 175000], [15, 225000], [20, 290000], [30, 405000]] as const)
+  ...JARVIS_PAYROLL_PRICES
     .map(([units, priceCop]) => ({ code: `payroll_${units}`, name: `Recarga ${units} ${units === 1 ? 'empleado' : 'empleados'}`, kind: 'PAYROLL_EMPLOYEES' as const, units, priceCop })),
 ];
 
