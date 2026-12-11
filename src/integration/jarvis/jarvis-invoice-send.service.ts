@@ -804,7 +804,8 @@ export class JarvisInvoiceSendService {
 
           let emailWarning: string | undefined;
           try {
-          if (request.includeAttachmentInEmail === true && attachment) {
+          // Match resend behavior: saved annexes are included unless explicitly omitted.
+          if (attachment && request.includeAttachmentInEmail !== false) {
             if (!historyId) throw new Error('No se pudo guardar el historial para enviar el anexo.');
             await this.invoicePdf.sendEmail(companyId, historyId, {
               recipientEmail: tercero.email || undefined,

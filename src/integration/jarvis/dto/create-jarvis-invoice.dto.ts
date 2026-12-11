@@ -59,7 +59,7 @@ export class CreateJarvisInvoiceRequestDto {
   draftId?: string;
   @ApiPropertyOptional({ default: 0, minimum: 0, maximum: 2147483647, description: 'Sucursal del tercero seleccionado en Jarvis.' })
   customerBranchCode?: number;
-  @ApiPropertyOptional({ description: 'Incluir el anexo guardado en el correo; requiere confirmación del usuario.' })
+  @ApiPropertyOptional({ default: true, description: 'Incluir el anexo guardado en el correo inicial. Se incluye por defecto; false permite omitirlo expresamente.' })
   includeAttachmentInEmail?: boolean;
   @ApiPropertyOptional({ description: 'Borrador de esta empresa que contiene el adjunto interno.' })
   attachmentDraftId?: string;

@@ -172,14 +172,14 @@ describe('JarvisInvoiceSendService token de la empresa', () => {
     expect(findThirdParty).toHaveBeenCalledWith('company-1', 'NIT', '901335977', branch);
     expect(history.record.mock.calls[0][0].sourceRequest.customerBranchCode).toBe(branch);
   });
-  it.each([true, false])('respects initial attachment choice %s without losing the saved annex', async include => {
+  it.each([true, false, undefined])('incluye el anexo al emitir salvo que se omita expresamente: %s', async include => {
     const { service, request, history, dataSource, invoicePdf, client } = setup();
     const attachment = { name: 'anexo.pdf', mimeType: 'application/pdf', size: 8, dataBase64: 'JVBERi0xLjQ=' };
     dataSource.query.mockResolvedValue([{ attachment }]);
     history.record.mockResolvedValue('history-id' as never);
     await service.createAndSendInvoice({ ...request, attachmentDraftId: '11111111-1111-4111-8111-111111111111', includeAttachmentInEmail: include }, 'company-1');
     expect(history.record.mock.calls[0][0].sourceRequest.attachment).toEqual(attachment);
-    if (include) {
+    if (include !== false) {
       expect(invoicePdf.sendEmail).toHaveBeenCalledWith('company-1', 'history-id', expect.objectContaining({ includeAttachment: true }));
       expect(client.sendDocumentEmail).not.toHaveBeenCalled();
     } else {

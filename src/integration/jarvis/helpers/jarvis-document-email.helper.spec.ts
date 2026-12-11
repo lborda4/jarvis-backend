@@ -55,3 +55,23 @@ describe('JARVIS document email', () => {
     ).toBe('');
   });
 });
+
+describe('ZIP del documento y archivos adicionales', () => {
+  const document = { issuerName: 'Empresa', issuerNit: '1', receiverName: 'Cliente', documentNumber: 'FE1', issueDate: '2026-12-11', total: 100, currency: 'COP' };
+  it('muestra un ZIP con PDF y XML y enumera por separado los archivos adicionales escapados', () => {
+    const { html_body } = buildJarvisDocumentEmail({ ...document, additionalAttachmentNames: ['orden <compra>.pdf', '{{numero_documento}}.png'] });
+    expect(html_body).toContain('ZIP de FE1');
+    expect(html_body).toContain('Contiene el PDF y el XML del documento.');
+    expect(html_body).toContain('Archivos adicionales (fuera del ZIP)');
+    expect(html_body).toContain('orden &lt;compra&gt;.pdf');
+    expect(html_body).not.toContain('orden <compra>.pdf');
+    expect(html_body).toContain('{{numero_documento}}.png');
+    expect(html_body.indexOf('Archivos adicionales')).toBeGreaterThan(html_body.indexOf('ZIP de FE1'));
+  });
+  it('omite la sección de archivos adicionales cuando no se envían anexos', () => {
+    const { html_body } = buildJarvisDocumentEmail(document);
+    expect(html_body).toContain('ZIP de FE1');
+    expect(html_body).not.toContain('Archivos adicionales (fuera del ZIP)');
+    expect(html_body).not.toContain('{{anexos_adicionales}}');
+  });
+});

@@ -1027,6 +1027,7 @@ export class NextPymeApiClient {
         url: `${this.getBaseUrl()}/send-email`,
         pdfBase64Length: body.base64graphicrepresentation?.length ?? 0,
         copies: body.email_cc_list?.length ?? 0,
+        annexes: (body.annexes ?? []).map(annex => ({ extension: annex.extension, bytes: Buffer.byteLength(annex.document, 'base64') })),
       });
       const response = await firstValueFrom(
         this.httpService.post<unknown>(`${this.getBaseUrl()}/send-email`, body, {

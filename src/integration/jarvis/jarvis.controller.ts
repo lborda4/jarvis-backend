@@ -451,7 +451,7 @@ export class JarvisController {
 
   @Post('invoices/:id/send-email')
   @ApiOperation({ summary: 'Reenviar por correo un documento Jarvis emitido.' })
-  sendInvoiceEmail(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() request: { recipientEmail?: string; additionalEmails?: string[]; message?: string; includeAttachment?: boolean }) {
+  sendInvoiceEmail(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() request: { recipientEmail?: string; recipientCopyEmails?: string[]; additionalEmails?: string[]; message?: string; includeAttachment?: boolean }) {
     return this.invoicePdf.sendEmail(getAuthenticatedCompanyId(user), id, request);
   }
 

@@ -314,6 +314,7 @@ describe('reenvío de correo de documentos emitidos', () => {
       prefix: 'NDS', number: '5', alternate_email: 'cliente@correo.com',
       email_cc_list: [{ email: 'cc@example.com' }], base64graphicrepresentation: 'JVBERi0x',
       annexes: [{ document: attachment.dataBase64, extension }],
+      html_body: expect.stringContaining('Archivos adicionales (fuera del ZIP)'),
     }), 'owner-token');
     expect(repository.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { companyId: 'owner', id: 'id' }, select: expect.objectContaining({ sourceRequest: true }) }));
   });
@@ -369,6 +370,30 @@ describe('reenvío de correo de documentos emitidos', () => {
     jest.mocked(service.getData).mockResolvedValue({ ...data, recipientCopyEmails: ['cc@example.com', 'CLIENTE@CORREO.COM'] });
     await service.sendEmail('owner', 'id', { additionalEmails: ['CC@example.com', 'extra@example.com'] });
     expect(client.sendDocumentEmail).toHaveBeenCalledWith(expect.objectContaining({ alternate_email: 'cliente@correo.com', email_cc_list: [{ email: 'cc@example.com' }, { email: 'extra@example.com' }] }), 'owner-token');
+  });
+  it('reemplaza las copias guardadas solo para este envío y elimina duplicados', async () => {
+    const { service, client } = setup();
+    const data = { ...await service.getData('owner', 'id'), recipientCopyEmails: ['guardada@example.com'] };
+    jest.mocked(service.getData).mockResolvedValue(data);
+    const result = await service.sendEmail('owner', 'id', { recipientCopyEmails: [' NUEVA@example.com ', 'CLIENTE@CORREO.COM'], additionalEmails: ['nueva@example.com', 'extra@example.com'] });
+    expect(client.sendDocumentEmail).toHaveBeenCalledWith(expect.objectContaining({ alternate_email: 'cliente@correo.com', email_cc_list: [{ email: 'nueva@example.com' }, { email: 'extra@example.com' }] }), 'owner-token');
+    expect(result.delivery?.recipients).toEqual(['cliente@correo.com', 'nueva@example.com', 'extra@example.com']);
+    expect(data.recipientCopyEmails).toEqual(['guardada@example.com']);
+  });
+  it('permite quitar todas las copias guardadas', async () => {
+    const { service, client } = setup();
+    const data = await service.getData('owner', 'id');
+    jest.mocked(service.getData).mockResolvedValue({ ...data, recipientCopyEmails: ['guardada@example.com'] });
+    await service.sendEmail('owner', 'id', { recipientCopyEmails: [] });
+    expect(client.sendDocumentEmail).toHaveBeenCalledWith(expect.objectContaining({ alternate_email: 'cliente@correo.com', email_cc_list: [], send_email_cc_list_as_email_cc: false }), 'owner-token');
+    client.sendDocumentEmail.mockClear();
+    await expect(service.sendEmail('owner', 'id', { recipientEmail: '', recipientCopyEmails: [] })).rejects.toThrow('Se requiere al menos un correo válido.');
+    expect(client.sendDocumentEmail).not.toHaveBeenCalled();
+  });
+  it.each([{ copies: ['inválido'] }, { copies: [null] }, { copies: Array(51).fill('copia@example.com') }, { copies: null }, { copies: 'copia@example.com' }])('rechaza copias inválidas: $copies', async ({ copies }) => {
+    const { service, client } = setup();
+    await expect(service.sendEmail('owner', 'id', { recipientCopyEmails: copies as unknown as string[] })).rejects.toThrow('Revisa las copias del tercero.');
+    expect(client.sendDocumentEmail).not.toHaveBeenCalled();
   });
   it('envía al destinatario editado sin incluir el correo registrado automáticamente', async () => {
     const { service, client } = setup();
