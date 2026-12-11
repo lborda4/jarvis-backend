@@ -1,3 +1,4 @@
+import { JarvisInvoiceAttachmentLinksService } from './jarvis-invoice-attachment-links.service';
 import { SharedDemoTransport } from './nextpyme/shared-demo-transport';
 import { InvoiceAppearanceService } from './invoice-appearance.service';
 import { InvoiceAppearanceController } from './invoice-appearance.controller';
@@ -59,6 +60,7 @@ import { JarvisTercerosRepository } from './repositories/jarvis-terceros.reposit
   ],
   controllers: [InvoiceAppearanceController, JarvisReportsController, JarvisController, JarvisSellersController, JarvisInvoiceDraftsController, JarvisInvoiceAttachmentsController, PayrollController, PayrollPayslipsController],
   providers: [
+    JarvisInvoiceAttachmentLinksService,
     JarvisDraftNumberingService,
     SharedDemoTransport,
     InvoiceAppearanceService,

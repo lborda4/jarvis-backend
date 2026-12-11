@@ -1,3 +1,4 @@
+import { JarvisInvoiceAttachmentLinksService } from './jarvis-invoice-attachment-links.service';
 import { SHARED_DEMO_COMPANY_ID } from '../../advisor/shared-demo.constants';
 import { normalizeInvoiceAppearance } from './pdf/invoice-appearance';
 import { BadRequestException, BadGatewayException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -64,6 +65,7 @@ export class JarvisInvoicePdfService {
     private readonly nextPyme: NextPymeApiClient,
     private readonly logos: IntegrationLogoService,
     private readonly integrations: IntegrationsRepository,
+    private readonly attachmentLinks: JarvisInvoiceAttachmentLinksService,
   ) {}
 
   async sendEmail(companyId: string, id: string, request: { recipientEmail?: string; recipientCopyEmails?: string[]; additionalEmails?: string[]; message?: string; includeAttachment?: boolean }) {
@@ -111,6 +113,11 @@ export class JarvisInvoicePdfService {
     const message = request.message?.trim() ?? '';
     const html = message.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\r?\n/g, '<br>');
     const attachment = request.includeAttachment === false ? undefined : invoice.sourceRequest?.attachment;
+    if (request.includeAttachment && !attachment?.dataBase64) throw new BadRequestException('El documento no tiene un archivo adjunto guardado.');
+    if (attachment && (!['application/pdf', 'image/jpeg', 'image/png'].includes(attachment.mimeType) || !attachment.dataBase64?.trim())) {
+      throw new BadRequestException('El archivo adjunto guardado no es válido para compartirlo.');
+    }
+    const attachmentsUrl = attachment && companyId !== SHARED_DEMO_COMPANY_ID ? this.attachmentLinks.create(companyId, id) : undefined;
     const template = buildJarvisDocumentEmail({
       issuerName: data.issuer.name || company.name || '',
       issuerNit: data.issuer.documentNumber || company.nit || '',
@@ -122,17 +129,10 @@ export class JarvisInvoicePdfService {
       documentKind: data.documentKind,
       cufe: data.cufe,
       additionalAttachmentNames: attachment?.name ? [attachment.name] : [],
+      attachmentsUrl,
     });
     if (html) {
       template.html_body += `<table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:760px;margin:0 auto;border-collapse:collapse;font-family:Arial,sans-serif;"><tr><td style="padding:4px 12px;font-size:12px;"><p style="margin:0;">${html}</p></td></tr></table>`;
-    }
-    if (request.includeAttachment && !attachment?.dataBase64) throw new BadRequestException('El documento no tiene un archivo adjunto guardado.');
-    const annexes: Array<{ document: string; extension: string }> = [];
-    if (attachment) {
-      // Use the MIME type validated on upload, rather than trusting the filename suffix.
-      const extension = ({ 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' })[attachment.mimeType];
-      if (!extension || !attachment.dataBase64?.trim()) throw new BadRequestException('El archivo adjunto guardado no es válido para reenviarlo.');
-      annexes.push({ document: attachment.dataBase64, extension });
     }
     // The shared demo must never send real emails.
     if (companyId === SHARED_DEMO_COMPANY_ID) {
@@ -146,8 +146,6 @@ export class JarvisInvoicePdfService {
       email_cc_list: emails.slice(1).map(email => ({ email })),
       send_email_cc_list_as_email_cc: emails.length > 1,
       base64graphicrepresentation: graphic,
-      // NextPyme builds the invoice ZIP; annexes contains only the separate additional files.
-      ...(annexes.length ? { annexes } : {}),
       showacceptrejectbuttons: false,
       ...template,
     }, company.nextPymeToken!));

@@ -22,7 +22,7 @@ integration('adjuntos en PostgreSQL (rollback)', () => {
       const user = { companyId: company.id } as AuthenticatedUser;
       const other = { companyId: randomUUID() } as AuthenticatedUser;
       const source = { query: (sql: string, params?: unknown[]) => runner.query(sql, params) };
-      const attachments = new JarvisInvoiceAttachmentsController(source as never);
+      const attachments = new JarvisInvoiceAttachmentsController(source as never, {} as never);
       const drafts = new JarvisInvoiceDraftsController(source as never, { reserve: async () => undefined, find: async () => undefined } as never);
       const bytes = Buffer.from('%PDF-1.7\n' + 'Archivo de prueba\n'.repeat(10000) + '%%EOF');
       const file = { originalname: 'soporte.pdf', buffer: bytes, mimetype: 'application/pdf' } as Express.Multer.File;

@@ -1,4 +1,6 @@
 import { Body, Controller, Delete, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, StreamableFile, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { Public } from '../../auth/decorators/public.decorator';
+import { JarvisInvoiceAttachmentLinksService } from './jarvis-invoice-attachment-links.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { DataSource } from 'typeorm';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -8,7 +10,22 @@ import { MAX_INVOICE_ATTACHMENT_BYTES, readInvoiceAttachment, type StoredInvoice
 
 @Controller('integrations/jarvis')
 export class JarvisInvoiceAttachmentsController {
-  constructor(private readonly source: DataSource) {}
+  constructor(private readonly source: DataSource, private readonly links: JarvisInvoiceAttachmentLinksService) {}
+
+  @Public()
+  @Get('public/attachments/:token/metadata')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Referrer-Policy', 'no-referrer')
+  @Header('X-Robots-Tag', 'noindex, nofollow, noarchive')
+  publicMetadata(@Param('token') token: string) { return this.links.metadata(token); }
+
+  @Public()
+  @Get('public/attachments/:token')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Referrer-Policy', 'no-referrer')
+  @Header('X-Robots-Tag', 'noindex, nofollow, noarchive')
+  async publicFile(@Param('token') token: string) { return this.file(await this.links.file(token)); }
 
   @Post('drafts/:id/attachment')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_INVOICE_ATTACHMENT_BYTES, files: 1 } }))

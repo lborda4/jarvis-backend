@@ -35,6 +35,7 @@ export interface JarvisDocumentEmailData {
   documentKind?: string | null;
   cufe?: string | null;
   additionalAttachmentNames?: string[];
+  attachmentsUrl?: string;
 }
 
 function escapeHtml(value: string): string {
@@ -87,8 +88,13 @@ export function buildJarvisDocumentEmail(data: JarvisDocumentEmailData) {
     ? `<a href="${escapeHtml(buildDianCatalogQrUrl(data.cufe))}" target="_blank" style="display:block;margin-top:12px;background:#087EF5;color:#ffffff;text-decoration:none;text-align:center;padding:12px 8px;border-radius:6px;font-size:13px;font-weight:bold;">Ver comprobante &rarr;</a>`
     : '';
   const names = (data.additionalAttachmentNames ?? []).map(name => name.trim()).filter(Boolean);
-  const additionalAttachments = names.length
-    ? `<p style='margin:14px 0 6px;font-size:12px;'><strong>Archivos adicionales (fuera del ZIP)</strong></p><ul style='margin:0;padding-left:20px;font-size:12px;word-break:break-word;overflow-wrap:break-word;'>${names.map(name => '<li>' + escapeHtml(name) + '</li>').join('')}</ul>`
+  let attachmentsUrl = '';
+  try {
+    const url = new URL(data.attachmentsUrl ?? '');
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) attachmentsUrl = url.href;
+  } catch { /* No attachment link when none was supplied or the URL is invalid. */ }
+  const additionalAttachments = attachmentsUrl
+    ? `<p style='margin:14px 0 6px;font-size:12px;'><strong>Archivos adicionales</strong></p><ul style='margin:0;padding-left:20px;font-size:12px;word-break:break-word;overflow-wrap:break-word;'>${names.map(name => '<li>' + escapeHtml(name) + '</li>').join('')}</ul><a href="${escapeHtml(attachmentsUrl)}" target="_blank" rel="noopener noreferrer" style='display:block;margin-top:12px;background:#089F9B;color:#ffffff;text-decoration:none;text-align:center;padding:12px 8px;border-radius:6px;font-size:13px;font-weight:bold;'>Ver archivos adjuntos</a><p style='margin:8px 0 0;font-size:11px;color:#64748B;'>Consulta estos archivos en Jarvis. No se incluyen en el ZIP de la factura.</p>`
     : '';
   const render = (template: string) => {
     template = template.replace('{{boton_comprobante}}', button);

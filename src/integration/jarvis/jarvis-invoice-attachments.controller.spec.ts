@@ -10,7 +10,7 @@ const file = { originalname: 'soporte.pdf', buffer: bytes, mimetype: 'applicatio
 function setup() {
   const attachment = readInvoiceAttachment(file);
   const query = jest.fn().mockResolvedValue([{ attachment }]);
-  return { query, attachment, controller: new JarvisInvoiceAttachmentsController({ query } as never) };
+  return { query, attachment, controller: new JarvisInvoiceAttachmentsController({ query } as never, {} as never) };
 }
 it('guarda los bytes y conserva el formulario dentro del borrador de la empresa', async () => {
   const { query, controller, attachment } = setup();
@@ -63,4 +63,30 @@ it.each([
   ['image/jpeg', Buffer.from('ffd8ffe00000ffd9', 'hex')],
 ])('detecta %s por su contenido y no por el nombre o MIME del cliente', (mime, buffer) => {
   expect(readInvoiceAttachment({ ...file, buffer, originalname: '../foto', mimetype: 'application/octet-stream' })).toMatchObject({ name: 'foto', mimeType: mime, size: buffer.length });
+});
+
+it('limita las rutas públicas al acceso verificado y evita almacenar o indexar respuestas', async () => {
+  const { AUTH_PUBLIC_KEY } = require('../../auth/constants/auth.constants');
+  const { HEADERS_METADATA } = require('@nestjs/common/constants');
+  const attachment = readInvoiceAttachment(file);
+  const metadata = { ...attachmentMetadata(attachment), expiresAt: '2026-12-18T00:00:00Z' };
+  const links = { metadata: jest.fn().mockResolvedValue(metadata), file: jest.fn().mockResolvedValue(attachment) };
+  const query = jest.fn();
+  const controller = new JarvisInvoiceAttachmentsController({ query } as never, links as never);
+  expect(await controller.publicMetadata('signed-token')).toEqual(metadata);
+  expect(links.metadata).toHaveBeenCalledWith('signed-token');
+  expect((await controller.publicFile('signed-token')).getStream().read()).toEqual(bytes);
+  expect(links.file).toHaveBeenCalledWith('signed-token');
+  expect(query).not.toHaveBeenCalled();
+  for (const handler of [controller.publicMetadata, controller.publicFile]) {
+    expect(Reflect.getMetadata(AUTH_PUBLIC_KEY, handler)).toBe(true);
+    expect(Reflect.getMetadata(HEADERS_METADATA, handler)).toEqual(expect.arrayContaining([
+      { name: 'Cache-Control', value: 'private, no-store' },
+      { name: 'Referrer-Policy', value: 'no-referrer' },
+      { name: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive' },
+    ]));
+  }
+  expect(Reflect.getMetadata(AUTH_PUBLIC_KEY, controller.invoice)).toBeUndefined();
+  links.file.mockRejectedValue(new NotFoundException());
+  await expect(controller.publicFile('invalid')).rejects.toBeInstanceOf(NotFoundException);
 });
