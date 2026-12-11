@@ -15,6 +15,7 @@ import { AdminController } from './admin.controller';
 import { AdminAdvisorsController } from './admin-advisors.controller';
 import { AdvisorController, AdminAdvisorSalesController, AdvisorGuard } from '../advisor/advisor.controller';
 import { AdvisorSalesService } from '../advisor/advisor-sales.service';
+import { AdvisorPayoutsService } from '../advisor/advisor-payouts.service';
 import { AdminService } from './admin.service';
 import { AdminGuard } from './guards/admin.guard';
 import { RutParserService } from './rut-parser.service';
@@ -29,6 +30,6 @@ import { RutParserService } from './rut-parser.service';
   ],
   exports: [AdminService, AdminGuard],
   controllers: [AdminDianAnnouncementController, DianAnnouncementController, AdminController, AdminBillingEnvironmentController, AdminPayrollNumberingController, AdminAdvisorsController, AdvisorController, AdminAdvisorSalesController],
-  providers: [DianAnnouncementService, AdvisorPortalService, AdminService, AdminGuard, AdvisorGuard, AdvisorSalesService, RutParserService, AdminBillingEnvironmentService, AdminPayrollNumberingService],
+  providers: [DianAnnouncementService, AdvisorPortalService, AdminService, AdminGuard, AdvisorGuard, AdvisorSalesService, AdvisorPayoutsService, RutParserService, AdminBillingEnvironmentService, AdminPayrollNumberingService],
 })
 export class AdminModule {}

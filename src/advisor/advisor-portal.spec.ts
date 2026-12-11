@@ -24,7 +24,7 @@ it('scopes the dashboard and new company to the selected advisor while retaining
   const admin = { createCompany: jest.fn(async () => ({ company: { id: 'client', registrationEmail: 'client@example.test', nextPymeToken: 'secret', technicalKey: 'secret', inviteCode: 'secret', idSoftware: 'secret' } })) };
   const invitations = { send: jest.fn(async () => ({ status: 'SENT' })) };
   const portal = new AdvisorPortalService(db as never, admin as never, sales as never, invitations as never);
-  const controller = new AdminAdvisorsController({} as never, portal, admin as never);
+  const controller = new AdminAdvisorsController({} as never, portal, admin as never, {} as never);
   const dashboard = await controller.dashboard('advisor-b', '2026-11');
   expect(dashboard.advisor).toEqual({ id: 'advisor-b', name: 'Carlos' });
   expect(advisors.findOne).toHaveBeenCalledWith({ where: { id: 'advisor-b' }, relations: { user: true } });

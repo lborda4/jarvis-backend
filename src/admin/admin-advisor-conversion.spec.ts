@@ -5,7 +5,7 @@ import { AdminGuard } from './guards/admin.guard';
 it('keeps account lookup and conversion behind the database-checked administrator guard', async () => {
   expect(Reflect.getMetadata(GUARDS_METADATA, AdminAdvisorsController)).toContain(AdminGuard);
   const accounts = { listConversionUsers: jest.fn().mockResolvedValue({ items: [] }), lookupExistingUser: jest.fn().mockResolvedValue({ user: { id: 'target' } }), convertExistingUser: jest.fn().mockResolvedValue({ changed: true }) };
-  const controller = new AdminAdvisorsController(accounts as never, {} as never, {} as never);
+  const controller = new AdminAdvisorsController(accounts as never, {} as never, {} as never, {} as never);
   expect(Reflect.getMetadata(PATH_METADATA, controller.existingUser)).toBe('existing-user');
   expect(Reflect.getMetadata(PATH_METADATA, controller.convertUser)).toBe('existing-users/:userId/convert');
   expect(Reflect.getMetadata(PATH_METADATA, controller.existingUsers)).toBe('existing-users');

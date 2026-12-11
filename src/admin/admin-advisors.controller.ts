@@ -1,4 +1,5 @@
 import { Query } from '@nestjs/common';
+import { AdvisorPayoutsService } from '../advisor/advisor-payouts.service';
 import { AdvisorPortalService } from '../advisor/advisor-portal.service';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/interfaces/jwt-payload.interface';
@@ -11,7 +12,10 @@ import { AdminGuard } from './guards/admin.guard';
 @Controller('admin/advisors')
 @UseGuards(AdminGuard)
 export class AdminAdvisorsController {
-  constructor(private readonly advisors: AdvisorAccountService, private readonly portal: AdvisorPortalService, private readonly admin: AdminService) {}
+  constructor(private readonly advisors: AdvisorAccountService, private readonly portal: AdvisorPortalService, private readonly admin: AdminService, private readonly payouts: AdvisorPayoutsService) {}
+  @Get(':id/commissions') commissions(@Param('id', ParseUUIDPipe) id: string) { return this.payouts.summary(id); }
+  @Post(':id/commissions/pay') payCommission(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser,
+    @Body() input: { requestId?: unknown; snapshot?: unknown }) { return this.payouts.pay(id, user.userId, input); }
   @Get('existing-users') existingUsers() { return this.advisors.listConversionUsers(); }
   @Get('existing-user') existingUser(@Query('email') email: string) { return this.advisors.lookupExistingUser(email); }
   @Post('existing-users/:userId/convert') convertUser(@Param('userId', ParseUUIDPipe) userId: string) { return this.advisors.convertExistingUser(userId); }
