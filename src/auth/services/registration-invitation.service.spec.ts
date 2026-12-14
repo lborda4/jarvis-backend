@@ -11,13 +11,14 @@ import { IntegrationProvider } from '../../integration/enums/integration-provide
 function setup() {
   const company = { id: 'company', name: 'Empresa', integrations: [] };
   const repository = { findOne: jest.fn().mockResolvedValue(company), save: jest.fn().mockResolvedValue(company) };
+  const users = { findOne: jest.fn().mockResolvedValue(null) };
   const query = jest.fn().mockResolvedValue([]);
-  const manager = { query, getRepository: jest.fn(() => repository) };
+  const manager = { query, getRepository: jest.fn(entity => entity === User ? users : repository) };
   const db = { ...manager, transaction: jest.fn(async work => work(manager)) };
   const config = { get: jest.fn().mockReturnValue('https://jarvis.example') };
   const mail = { sendWelcome: jest.fn().mockResolvedValue(true) };
   const service = new RegistrationInvitationService(db as never, config as never, mail as never);
-  return { service, repository, query, manager, db, config, mail };
+  return { service, repository, users, query, manager, db, config, mail };
 }
 it('envía enlace con token opaco y guarda únicamente el hash con vencimiento', async () => {
   const { service, query, mail } = setup();
@@ -25,7 +26,7 @@ it('envía enlace con token opaco y guarda únicamente el hash con vencimiento',
   const url = new URL(mail.sendWelcome.mock.calls[0][2]);
   const token = url.searchParams.get('token')!;
   expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  expect(mail.sendWelcome).toHaveBeenCalledWith('user@example.com', 'Empresa', expect.stringContaining('/registro?token='));
+  expect(mail.sendWelcome).toHaveBeenCalledWith('user@example.com', 'Empresa', expect.stringContaining('/registro?token='), false);
   const insert = query.mock.calls.find(([sql]) => sql.startsWith('INSERT'))!;
   expect(insert[0]).toContain("interval '72 hours'");
   expect(insert[1]).toContain(registrationTokenHash(token));
@@ -55,7 +56,7 @@ it.each([IntegrationProvider.JARVIS, IntegrationProvider.SIIGO])('invita al cont
   expect(company.responsible.name).toBe('Persona a cargo');
   expect(companies.save).not.toHaveBeenCalled();
   expect(query.mock.calls.find(([sql]) => sql.startsWith('UPDATE company_registration_invitations'))).toEqual([expect.stringContaining('AND email=$2 AND used_at IS NULL'), ['company', 'accountant@example.com']]);
-  expect(mail.sendWelcome).toHaveBeenCalledWith('accountant@example.com', 'Empresa', expect.stringContaining('/registro?token='));
+  expect(mail.sendWelcome).toHaveBeenCalledWith('accountant@example.com', 'Empresa', expect.stringContaining('/registro?token='), false);
 });
 it('rechaza invitar desde una empresa ajena o sin empresa activa', async () => {
   const { service, db, mail } = accountantSetup();
@@ -78,7 +79,21 @@ it('avisa si el correo ya tiene acceso, sin reenviar ni cambiar su cuenta', asyn
 it('una cuenta existente de otra empresa puede recibir la invitación', async () => {
   const { service, users, mail } = accountantSetup(); users.findOne.mockResolvedValue({ id: 'accountant' });
   await expect(service.inviteAccountant('owner', 'company', 'accountant@example.com')).resolves.toMatchObject({ status: 'SENT' });
-  expect(mail.sendWelcome).toHaveBeenCalled();
+  expect(mail.sendWelcome).toHaveBeenCalledWith('accountant@example.com', 'Empresa', expect.stringContaining('/registro?token='), true);
+});
+it('una invitación principal existente confirma acceso con la contraseña actual', async () => {
+  const { service, users, mail } = setup();
+  users.findOne.mockResolvedValue({ id: 'existing-user' });
+  await expect(service.send('company', 'existing@example.com', 'admin')).resolves.toEqual({
+    status: 'SENT',
+    message: expect.stringContaining('contraseña actual'),
+  });
+  expect(mail.sendWelcome).toHaveBeenCalledWith(
+    'existing@example.com',
+    'Empresa',
+    expect.stringContaining('/registro?token='),
+    true,
+  );
 });
 it('al cambiar el destinatario principal revoca su enlace previo y conserva los de otros correos', async () => {
   const { service, query, companies } = accountantSetup();
@@ -113,6 +128,13 @@ it('escapa el contenido dinámico del correo de bienvenida', () => {
   expect(email.html).not.toContain('<Empresa & socios>');
   expect(email.html).toContain('72 horas');
   expect(email.text).toContain('https://jarvis.example/registro?token=');
+});
+it('personaliza el correo para confirmar una empresa con una cuenta existente', () => {
+  const email = buildWelcomeEmail('Empresa Nueva', 'https://jarvis.example/registro?token=test', true);
+  expect(email.subject).toBe('Confirma el acceso a tu nueva empresa en Jarvis');
+  expect(email.text).toContain('contraseña actual');
+  expect(email.html).toContain('Confirmar acceso');
+  expect(email.html).toContain('No crearemos una contraseña nueva');
 });
 
 it('simulates demo invitations without creating registration tokens or sending real messages',async()=>{

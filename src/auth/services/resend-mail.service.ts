@@ -21,8 +21,8 @@ export class ResendMailService {
     await this.send(recipient, buildPasswordResetEmail(resetUrl));
   }
 
-  async sendWelcome(recipient: string, companyName: string, registrationUrl: string): Promise<boolean> {
-    return this.send(recipient, buildWelcomeEmail(companyName, registrationUrl));
+  async sendWelcome(recipient: string, companyName: string, registrationUrl: string, existingAccount = false): Promise<boolean> {
+    return this.send(recipient, buildWelcomeEmail(companyName, registrationUrl, existingAccount));
   }
 
   async sendAdvisorAccess(recipient: string, name: string, url: string, registered: boolean): Promise<boolean> {
