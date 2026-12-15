@@ -37,6 +37,10 @@ export class AdminAdvisorsController {
     @Body() input: { nextPymeToken?: string; idSoftware?: string | null; registrationEmail?: string }) {
     return this.admin.updateAdvisorClientCredentials(companyId, (await this.portal.profile(id)).id, input);
   }
+  @Post(':id/companies/:companyId/welcome') async sendWelcome(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Body() input: { email?: string }, @CurrentUser() user: AuthenticatedUser) {
+    return this.portal.sendWelcome(companyId, (await this.portal.profile(id)).id, input?.email, user.userId);
+  }
   @Post(':id/companies/:companyId/renewal') async reportRenewal(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string,
     @Body() input: { expectedDueDate?: string | null; expectedJarvisCycleId?: string | null; planIds?: string[] }) {
     return this.admin.requestAdvisorRenewal(companyId, (await this.portal.profile(id)).id, input);

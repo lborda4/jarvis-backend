@@ -53,6 +53,10 @@ export class AdvisorPortalService {
       payments: { pending: payments.pending, paid: payments.paid } };
   }
 
+  sendWelcome(companyId: string, advisorId: string, email: unknown, actor: string) {
+    return this.invitations.sendForAdvisor(companyId, email, actor, advisorId);
+  }
+
   async create(advisor: Advisor, user: AuthenticatedUser, input: CreateAdminCompanyRequestDto) {
     const response = await this.admin.createCompany(input, user.userId, advisor);
     response.welcome = await this.invitations.send(response.company.id, response.company.registrationEmail, user.userId);

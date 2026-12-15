@@ -22,7 +22,10 @@ it('scopes the dashboard and new company to the selected advisor while retaining
   const db = { getRepository: entity => entity === Advisor ? advisors : entity === Company ? companies : null };
   const sales = { report: jest.fn(async () => ({ pending: [], paid: [] })) };
   const admin = { createCompany: jest.fn(async () => ({ company: { id: 'client', registrationEmail: 'client@example.test', nextPymeToken: 'secret', technicalKey: 'secret', inviteCode: 'secret', idSoftware: 'secret' } })) };
-  const invitations = { send: jest.fn(async () => ({ status: 'SENT' })) };
+  const invitations = {
+    send: jest.fn(async () => ({ status: 'SENT' })),
+    sendForAdvisor: jest.fn(async () => ({ status: 'SENT' })),
+  };
   const portal = new AdvisorPortalService(db as never, admin as never, sales as never, invitations as never);
   const controller = new AdminAdvisorsController({} as never, portal, admin as never, {} as never);
   const dashboard = await controller.dashboard('advisor-b', '2026-11');
@@ -37,6 +40,8 @@ it('scopes the dashboard and new company to the selected advisor while retaining
   expect(admin.createCompany).toHaveBeenCalledWith(input, 'admin-actor', profile);
   expect(invitations.send).toHaveBeenCalledWith('client', 'client@example.test', 'admin-actor');
   expect(result.company).toMatchObject({ nextPymeToken: null, technicalKey: null, inviteCode: '', idSoftware: null });
+  await controller.sendWelcome('advisor-b', 'client', { email: 'client@example.test' }, actor as never);
+  expect(invitations.sendForAdvisor).toHaveBeenCalledWith('client', 'client@example.test', 'admin-actor', 'advisor-b');
 });
 
 it('does not fall back to another advisor when the selected profile is missing', async () => {

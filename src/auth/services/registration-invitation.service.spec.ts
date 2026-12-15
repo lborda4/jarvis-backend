@@ -34,6 +34,18 @@ it('envía enlace con token opaco y guarda únicamente el hash con vencimiento',
   expect(query.mock.calls[0]).toEqual([expect.stringContaining('WHERE company_id=$1 AND email=$2 AND used_at IS NULL'), ['company', 'user@example.com']]);
 });
 
+it('bloquea el reenvío de asesores sobre empresas fuera de su cartera', async () => {
+  const { service, repository, mail } = setup();
+  repository.findOne.mockResolvedValueOnce(null);
+
+  await expect(service.sendForAdvisor('company', 'client@example.com', 'advisor-user', 'advisor-b')).rejects.toThrow('cartera');
+  expect(repository.findOne).toHaveBeenCalledWith({
+    where: { id: 'company', advisorId: 'advisor-b', isDemo: false },
+    lock: { mode: 'pessimistic_write' },
+  });
+  expect(mail.sendWelcome).not.toHaveBeenCalled();
+});
+
 function accountantSetup(provider = IntegrationProvider.JARVIS) {
   const company = { id: 'company', name: 'Empresa', registrationEmail: 'owner@example.com', responsible: { name: 'Persona a cargo' } };
   const companies = { findOne: jest.fn().mockResolvedValue(company), save: jest.fn() };

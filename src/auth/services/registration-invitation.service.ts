@@ -1,5 +1,5 @@
 import { SHARED_DEMO_COMPANY_ID } from '../../advisor/shared-demo.constants';
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID } from 'crypto';
@@ -23,6 +23,10 @@ export class RegistrationInvitationService {
 
   async send(companyId: string, emailValue: unknown, actor: string): Promise<WelcomeDelivery> {
     return this.sendInvitation(companyId, emailValue, actor, true);
+  }
+
+  async sendForAdvisor(companyId: string, emailValue: unknown, actor: string, advisorId: string): Promise<WelcomeDelivery> {
+    return this.sendInvitation(companyId, emailValue, actor, true, advisorId);
   }
 
   private async requireAccountantAccess(actor: string, companyId: string | null | undefined): Promise<string> {
@@ -52,7 +56,7 @@ export class RegistrationInvitationService {
     return this.sendInvitation(companyId, email, actor, false);
   }
 
-  private async sendInvitation(companyId: string, emailValue: unknown, actor: string, primary: boolean): Promise<WelcomeDelivery> {
+  private async sendInvitation(companyId: string, emailValue: unknown, actor: string, primary: boolean, advisorId?: string): Promise<WelcomeDelivery> {
     const email = registrationEmail(emailValue);
     if (companyId === SHARED_DEMO_COMPANY_ID && primary) return { status: 'SENT', message: 'Invitación simulada. No se envió ningún correo desde la empresa demo.' };
     const origin = resolveAppPublicOrigin(this.config.get('passwordResetMail.appPublicUrl', { infer: true }));
@@ -61,8 +65,14 @@ export class RegistrationInvitationService {
       const { token, hash } = newRegistrationToken();
       const { company, existingAccount } = await this.db.transaction(async manager => {
         const repository = manager.getRepository(Company);
-        const company = await repository.findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
-        if (!company) throw new BadRequestException('Empresa no encontrada.');
+        const company = await repository.findOne({
+          where: advisorId ? { id: companyId, advisorId, isDemo: false } : { id: companyId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!company) {
+          if (advisorId) throw new NotFoundException('Cliente no encontrado en la cartera del asesor.');
+          throw new BadRequestException('Empresa no encontrada.');
+        }
         const existingAccount = Boolean(await manager.getRepository(User).findOne({ where: { email }, select: { id: true } }));
         if (!primary) {
           const recipients: Array<{ email: string }> = await manager.query('SELECT email FROM company_accountant_invite_recipients WHERE company_id=$1', [companyId]);
@@ -89,6 +99,7 @@ export class RegistrationInvitationService {
         : 'Correo de bienvenida enviado. El enlace es válido durante 72 horas.' }
         : { status: 'FAILED', message: 'La empresa está creada, pero no se pudo enviar el correo. Revisa Resend y vuelve a enviar la bienvenida.' };
     } catch (error) {
+      if (advisorId && error instanceof NotFoundException) throw error;
       if (!primary && error instanceof BadRequestException) throw error;
       this.logger.warn('No se pudo preparar o enviar el correo de bienvenida.');
       return { status: 'FAILED', message: 'La empresa está creada, pero no se pudo enviar la bienvenida. Intenta reenviarla desde Administración.' };

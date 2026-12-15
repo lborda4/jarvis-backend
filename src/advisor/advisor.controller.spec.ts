@@ -42,7 +42,10 @@ it('uses the advisor profile from the authenticated user for clients, reports an
   const advisors = { findOne: jest.fn(async () => profile) }, companies = { find: jest.fn(async () => []) };
   const db = { getRepository: entity => entity === Advisor ? advisors : entity === Company ? companies : null };
   const admin = { createCompany: jest.fn(async () => ({ company: { id: 'created', registrationEmail: 'client@example.com', nextPymeToken: 'private', technicalKey: 'private', inviteCode: 'private' } })) };
-  const sales = { report: jest.fn(async () => ({})) }, invitations = { send: jest.fn(async () => ({ status: 'SENT' })) };
+  const sales = { report: jest.fn(async () => ({})) }, invitations = {
+    send: jest.fn(async () => ({ status: 'SENT' })),
+    sendForAdvisor: jest.fn(async () => ({ status: 'SENT' })),
+  };
   const controller = new AdvisorController(db as never, admin as never, sales as never, invitations as never);
   const user = { userId: 'user', email: 'advisor@example.com', companyId: null, role: UserRole.ADVISOR };
   await controller.dashboard(user, '2026-11');
@@ -54,6 +57,8 @@ it('uses the advisor profile from the authenticated user for clients, reports an
   expect(admin.createCompany).toHaveBeenCalledWith(request, 'user', profile);
   expect(result.company).toMatchObject({ nextPymeToken: null, technicalKey: null, inviteCode: '' });
   expect(invitations.send).toHaveBeenCalledWith('created', 'client@example.com', 'user');
+  await controller.sendWelcome(user, 'created', { email: 'client@example.com' });
+  expect(invitations.sendForAdvisor).toHaveBeenCalledWith('created', 'client@example.com', 'user', 'advisor-id');
 });
 
 it('shows created and paid clients without changing ownership or attributing unpaid commissions', async () => {

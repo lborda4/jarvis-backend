@@ -63,6 +63,10 @@ export class AdvisorController {
     @Body() input: { nextPymeToken?: string; idSoftware?: string | null; registrationEmail?: string }) {
     return this.admin.updateAdvisorClientCredentials(companyId, (await this.profile(user)).id, input);
   }
+  @Post('companies/:companyId/welcome') async sendWelcome(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Body() input: { email?: string }) {
+    return this.portal.sendWelcome(companyId, (await this.profile(user)).id, input?.email, user.userId);
+  }
   @Post('companies/:companyId/renewal') async reportRenewal(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string,
     @Body() input: { expectedDueDate?: string | null; expectedJarvisCycleId?: string | null; planIds?: string[] }) {
     return this.admin.requestAdvisorRenewal(companyId, (await this.profile(user)).id, input);
