@@ -55,6 +55,8 @@ export class JarvisPurchaseOrderDto {
 }
 
 export class CreateJarvisInvoiceRequestDto {
+  @ApiPropertyOptional({ description: 'Correo de envío para esta factura; no modifica el tercero.' })
+  recipientEmail?: string;
   @ApiPropertyOptional({ description: 'Borrador de la empresa cuyo consecutivo reservado se debe emitir.' })
   draftId?: string;
   @ApiPropertyOptional({ default: 0, minimum: 0, maximum: 2147483647, description: 'Sucursal del tercero seleccionado en Jarvis.' })

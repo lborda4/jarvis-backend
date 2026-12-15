@@ -1,3 +1,4 @@
+import { assignWelcomeEmail } from './company-welcome-email';
 import { applyCompanyAdvisor } from '../auth/helpers/company-advisor-assignment';
 import { BillingOrder } from '../billing/billing-order.entity';
 import { clientLifecycleStatus } from './client-lifecycle';
@@ -360,10 +361,11 @@ export class AdminService {
       idSoftware: this.credentialField(integration?.credentials, 'id_software', 'idSoftware') };
   }
 
-  async updateAdvisorClientCredentials(companyId: string, advisorId: string, input: { nextPymeToken?: string; idSoftware?: string | null }) {
+  async updateAdvisorClientCredentials(companyId: string, advisorId: string, input: { nextPymeToken?: string; idSoftware?: string | null; registrationEmail?: string }) {
     if (!input || (input.nextPymeToken !== undefined && (typeof input.nextPymeToken !== 'string' || input.nextPymeToken.trim().length > 8192)) ||
         (input.idSoftware !== undefined && input.idSoftware !== null && (typeof input.idSoftware !== 'string' || input.idSoftware.trim().length > 255)))
       throw new BadRequestException('Revisa el token de NextPyme y el ID de software.');
+    const email = input.registrationEmail === undefined ? undefined : registrationEmail(input.registrationEmail);
     // Check ownership before any provider call, and again under the company lock.
     await this.advisorClientCredentials(companyId, advisorId);
     await withBillingOperation(this.dataSource, companyId, 'configure', async () => this.dataSource.transaction(async manager => {
@@ -381,8 +383,9 @@ export class AdminService {
         if (environment === 2) await this.nextPymeApiClient.configureBillingEnvironment(2, token);
         else await this.nextPymeApiClient.configureProductionEnvironment(token);
         company.nextPymeToken = token;
-        await companies.save(company);
       }
+      if (email !== undefined) await assignWelcomeEmail(manager, company, email);
+      if (token || email !== undefined) await companies.save(company);
       if (input.idSoftware !== undefined) {
         for (const integration of targets) {
           const credentials = { ...integration.credentials } as Record<string, unknown>;
@@ -532,7 +535,7 @@ export class AdminService {
         const today = trackingToday(now);
         company.trackingPeriodStart = currentDueDate && currentDueDate > today ? currentDueDate : today;
         company.trackingLastPaidAt = now;
-        company.commercialActivity = [...(company.commercialActivity ?? []), commercialActivity({ kind: 'PAYMENT',
+        company.commercialActivity = [...(company.commercialActivity ?? []), commercialActivity({ kind: 'PAYMENT', billingOrderId: billingApproval?.id, advisorSaleId: renewalApproval?.id,
           amountCop: billingApproval ? Number(billingApproval.amountCents) / 100 : jarvisRenewal?.integration.plan?.commercialTerms?.priceCop ?? null,
           planName: jarvisRenewal?.integration.plan?.name, provider: jarvisRenewal ? 'JARVIS' : 'SIIGO' })];
         const integrations = manager.getRepository(Integration);
@@ -644,7 +647,7 @@ export class AdminService {
         if (request.advisorId && (!advisor?.user || advisor.user.role !== UserRole.ADVISOR)) throw new NotFoundException('Comercial no encontrado.');
         applyCompanyAdvisor(company, request.advisorId, advisor?.user.name ?? null, request.expectedAdvisorId);
       } else if (!company.advisorId) company.commercial = typeof request.commercial === 'string' ? request.commercial.trim() || null : null;
-      if (email !== undefined) company.registrationEmail = email;
+      if (email !== undefined) await assignWelcomeEmail(manager, company, email);
       await repository.save(company);
     });
     return this.companyDetails(companyId);
@@ -749,7 +752,9 @@ export class AdminService {
           personType,
           responsible,
           ...tracking,
-          ...(advisor ? { advisorId: advisor.id, commercial: advisor.user.name } : {}),
+          // Only the commercial portal supplies a trusted advisor; admin-created companies have no commission owner.
+          advisorId: advisor?.id ?? null,
+          ...(advisor ? { commercial: advisor.user.name } : {}),
           inviteCode: generateCompanyInviteCode(),
           description: validateCompanyAiContext({ description: request?.description ?? '', rules: [] }),
           cityCode: request?.cityCode?.trim() || null,

@@ -2,6 +2,8 @@ import { randomUUID } from 'crypto';
 
 export interface CommercialActivity {
   id: string;
+  advisorSaleId?: string;
+  billingOrderId?: string;
   kind: 'PAYMENT' | 'COMMENT';
   createdAt: string;
   text?: string;

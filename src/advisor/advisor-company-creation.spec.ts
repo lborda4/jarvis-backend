@@ -1,3 +1,4 @@
+import { listJarvisTopUps } from '../plan/jarvis-top-ups';
 import { AdminService } from '../admin/admin.service';
 import { Company } from '../company/entities/company.entity';
 import { Integration } from '../integration/entities/integration.entity';
@@ -15,7 +16,7 @@ function setup() {
   const advisor = { id: 'advisor', user: { email: 'advisor@example.com', name: 'Laura' } } as Advisor;
   const companyRepo = { create: value => ({ id: 'company', createdAt: new Date(), ...value }), save: jest.fn(async value => { company = value; return value; }), findOne: jest.fn(async () => ({ ...company, integrations: [integration] })) };
   const integrations = { findOne: jest.fn(async () => null), create: value => ({ id: 'integration', ...value }), save: jest.fn(async value => { integration = value; return value; }) };
-  const links = { findOne: jest.fn(), save: jest.fn() };
+  const links = { findOne: jest.fn(), create: value => value, save: jest.fn() };
   const builder = { insert: () => builder, values: value => { sale = value; sales.push(value); return builder; }, orIgnore: () => builder, execute: jest.fn() };
   const manager = { getRepository: entity => entity === Company ? companyRepo : entity === Integration ? integrations : entity === UserCompany ? links : entity === AdvisorSale ? { createQueryBuilder: () => builder } : null };
   const db = { transaction: jest.fn(async work => work(manager)) };
@@ -55,5 +56,24 @@ it('creates an advisor Jarvis company with document and payroll top-ups without 
   expect(nextPyme.assignDocumentPackage).not.toHaveBeenCalled();
   expect(f.sale()).toMatchObject({ advisorId: 'advisor', companyId: 'company' });
   expect(f.sales).toHaveLength(3);
-  expect(f.sales.find(sale => sale.productCode === 'documents_250')).toMatchObject({ kind: 'TOP_UP', priceCop: '300000.00', commissionCop: '60000.00', paidAt: null, activation: 'APPLIED' });
+  const catalogPrice = listJarvisTopUps().find(item => item.code === 'documents_250')!.priceCop;
+  expect(f.sales.find(sale => sale.productCode === 'documents_250')).toMatchObject({ kind: 'TOP_UP', priceCop: catalogPrice.toFixed(2), commissionRate: '20.00', commissionCop: (catalogPrice * 0.2).toFixed(2), paidAt: null, activation: 'APPLIED' });
+});
+
+it.each([IntegrationProvider.SIIGO, IntegrationProvider.JARVIS])('admin crea empresas %s sin asesor ni comisión aunque escriba un comercial o envíe un advisorId', async provider => {
+  const f = setup();
+  Object.assign(f.plan, { provider, documentLimit: 50 });
+  const result = await f.service.createCompany({ ...f.input,
+    integrations: [provider], jarvisPlanId: 'plan', commercial: 'Laura',
+    advisorId: f.advisor.id,
+  } as typeof f.input, 'admin-user');
+  expect(result.company.advisorId).toBeNull();
+  expect(f.companyRepo.save).toHaveBeenCalledWith(expect.objectContaining({ advisorId: null }));
+  expect(f.sales).toHaveLength(0);
+  expect(f.links.save).toHaveBeenCalledWith(expect.objectContaining({ userId: 'admin-user', companyId: 'company' }));
+});
+it('no exige configurar comisiones para crear una empresa desde admin', async () => {
+  const f = setup(); f.plan.commissionClass = null as never;
+  await expect(f.service.createCompany(f.input, 'admin-user')).resolves.toHaveProperty('company.advisorId', null);
+  expect(f.sales).toHaveLength(0);
 });

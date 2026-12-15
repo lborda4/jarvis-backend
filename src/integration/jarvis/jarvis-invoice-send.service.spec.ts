@@ -1223,3 +1223,17 @@ describe('consecutivos mayores al último enviado del prefijo', () => {
     expect(numbering.commitResolutionNumber).toHaveBeenLastCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, 25, 'FVJ');
   });
 });
+
+it('usa el correo alternativo únicamente en el envío inicial, sin modificar el tercero', async () => {
+  const tercero = { name: 'Cliente', municipalityId: 149, typeRegimeId: 1, email: 'original@example.com', copyEmails: [] };
+  const s = setup('company-token', tercero);
+  await s.service.createAndSendInvoice({ ...s.request, recipientEmail: 'envio@example.com' }, 'company-1');
+  expect(s.client.sendDocumentEmail).toHaveBeenCalledWith(expect.objectContaining({ alternate_email: 'envio@example.com' }), 'company-token');
+  expect(tercero.email).toBe('original@example.com');
+  expect(s.history.record).toHaveBeenCalledWith(expect.objectContaining({ sourceRequest: expect.objectContaining({ recipientEmail: 'envio@example.com' }) }));
+});
+it('rechaza un correo alternativo inválido antes de emitir', async () => {
+  const s = setup();
+  await expect(s.service.createAndSendInvoice({ ...s.request, recipientEmail: 'inválido' }, 'company-1')).rejects.toThrow('correo de envío');
+  expect(s.client.createInvoice).not.toHaveBeenCalled();
+});

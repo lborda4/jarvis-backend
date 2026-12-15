@@ -1,4 +1,7 @@
 import { AdvisorSalesService } from './advisor-sales.service';
+import { AdvisorPayoutsService } from './advisor-payouts.service';
+afterEach(() => jest.restoreAllMocks());
+beforeEach(() => { jest.spyOn(AdvisorPayoutsService.prototype, 'summary').mockResolvedValue({ pendingCommissionCop: 25000 } as never); });
 import { AdvisorSale } from './advisor-sale.entity';
 import { Company } from '../company/entities/company.entity';
 
@@ -34,4 +37,22 @@ it('excludes pending sales from monthly totals and scopes the report to the auth
   expect(f.query.andWhere).toHaveBeenCalledWith('sale.advisor_id = :advisorId', { advisorId: 'advisor' });
   f.sale.paidAt = new Date('2026-11-21T15:00:00Z'); result = await f.service.report('2026-11', 'advisor');
   expect(result.pending).toHaveLength(0); expect(result.paid).toHaveLength(1); expect(result.totalCommissionCop).toBe(13990); expect(result.totalSalesCop).toBe(139900); expect(result.summary[0].paidSales).toBe(1);
+});
+
+it('uses the admin liquidation balance across months and returns zero after the commission is paid', async () => {
+  const f = setup();
+  const summary = jest.mocked(AdvisorPayoutsService.prototype.summary);
+  let result = await f.service.report('2026-11', 'advisor');
+  expect(summary).toHaveBeenLastCalledWith('advisor');
+  expect(result.pendingCommissionCop).toBe(25000);
+  expect(result.totalCommissionCop).toBe(0);
+  summary.mockResolvedValueOnce({ pendingCommissionCop: 0 } as never);
+  result = await f.service.report('2026-12', 'advisor');
+  expect(result.pendingCommissionCop).toBe(0);
+});
+it('does not expose a global advisor balance on global or company-specific reports', async () => {
+  const f = setup();
+  expect(await f.service.report('2026-11')).not.toHaveProperty('pendingCommissionCop');
+  expect(await f.service.report('2026-11', 'advisor', 'company')).not.toHaveProperty('pendingCommissionCop');
+  expect(AdvisorPayoutsService.prototype.summary).not.toHaveBeenCalled();
 });

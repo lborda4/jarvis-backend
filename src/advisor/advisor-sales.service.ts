@@ -3,6 +3,7 @@ import { AdminService } from '../admin/admin.service';
 import { DataSource } from 'typeorm';
 import { AdvisorSale } from './advisor-sale.entity';
 import { commissionMonth } from './advisor-commission';
+import { AdvisorPayoutsService } from './advisor-payouts.service';
 import { Company } from '../company/entities/company.entity';
 import { commercialActivity } from '../admin/commercial-activity';
 
@@ -25,7 +26,9 @@ export class AdvisorSalesService {
     const paid = items.filter(item => item.paidAt), pending = items.filter(item => !item.paidAt);
     const sum = (values: typeof items, field: 'priceCop' | 'commissionCop') => values.reduce((total, item) => total + Math.round(item[field] * 100), 0) / 100;
     const advisorIds = [...new Set(items.map(item => item.advisorId))];
-    return { month: term.month, paid, pending, totalSalesCop: sum(paid, 'priceCop'), totalCommissionCop: sum(paid, 'commissionCop'),
+    // The advisor's receivable is the same all-time balance liquidated by admin, independent of the report month.
+    const balance = advisorId && !companyId ? await new AdvisorPayoutsService(this.db).summary(advisorId) : null;
+    return { ...(balance ? { pendingCommissionCop: balance.pendingCommissionCop } : {}), month: term.month, paid, pending, totalSalesCop: sum(paid, 'priceCop'), totalCommissionCop: sum(paid, 'commissionCop'),
       summary: advisorIds.map(id => { const own = paid.filter(item => item.advisorId === id); return { advisorId: id,
         advisorName: items.find(item => item.advisorId === id)!.advisorName, salesCop: sum(own, 'priceCop'), commissionCop: sum(own, 'commissionCop'), paidSales: own.length }; }) };
   }
@@ -49,7 +52,7 @@ export class AdvisorSalesService {
       if (sale.activation !== 'APPLIED') throw new ConflictException('Primero debe confirmarse la activación de la recarga.');
       sale.paidAt = new Date(); sale.paidBy = adminUserId;
       await repository.save(sale);
-      company.commercialActivity = [...(company.commercialActivity ?? []), commercialActivity({ kind: 'PAYMENT', amountCop: Number(sale.priceCop), planName: sale.productName, provider: sale.provider })];
+      company.commercialActivity = [...(company.commercialActivity ?? []), commercialActivity({ kind: 'PAYMENT', advisorSaleId: sale.id, amountCop: Number(sale.priceCop), planName: sale.productName, provider: sale.provider })];
       await companies.save(company);
       return true;
     });

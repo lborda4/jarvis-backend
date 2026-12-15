@@ -34,7 +34,7 @@ export class AdminAdvisorsController {
     return this.admin.advisorClientCredentials(companyId, (await this.portal.profile(id)).id);
   }
   @Post(':id/companies/:companyId/credentials') async saveClientCredentials(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Body() input: { nextPymeToken?: string; idSoftware?: string | null }) {
+    @Body() input: { nextPymeToken?: string; idSoftware?: string | null; registrationEmail?: string }) {
     return this.admin.updateAdvisorClientCredentials(companyId, (await this.portal.profile(id)).id, input);
   }
   @Post(':id/companies/:companyId/renewal') async reportRenewal(@Param('id', ParseUUIDPipe) id: string, @Param('companyId', ParseUUIDPipe) companyId: string,

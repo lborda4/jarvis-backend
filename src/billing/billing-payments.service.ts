@@ -287,6 +287,7 @@ export class BillingPaymentsService {
             ...(company.commercialActivity ?? []),
             commercialActivity({
               kind: 'PAYMENT',
+              billingOrderId: current.id,
               amountCop: Number(current.amountCents) / 100,
               planName: current.items.map((item) => item.name).join(' + '),
               provider: 'JARVIS',

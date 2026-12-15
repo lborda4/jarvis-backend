@@ -70,3 +70,37 @@ it('validates editable field types and lengths', async () => {
   await expect(f.service.updateAdvisorClientCredentials('client', 'owner', { idSoftware: 123 } as never)).rejects.toThrow('Revisa');
   await expect(f.service.updateAdvisorClientCredentials('client', 'owner', { nextPymeToken: 'x'.repeat(8193) })).rejects.toThrow('Revisa');
 });
+
+it('guarda el correo de bienvenida del cliente propio sin modificar credenciales ni enviar correos', async () => {
+  const f = setup(); f.company.registrationEmail = 'anterior@example.com';
+  await f.service.updateAdvisorClientCredentials('client', 'owner', { registrationEmail: ' NUEVO@Example.com ' });
+  expect(f.company.registrationEmail).toBe('nuevo@example.com');
+  expect(f.company.advisorId).toBe('owner');
+  expect(f.company.nextPymeToken).toBe('private-existing-token');
+  expect(f.integration.credentials).toEqual({ id_software: 'old-id', other: 'preserved' });
+  expect(f.companies.save).toHaveBeenCalledWith(f.company);
+  expect(f.query).toHaveBeenCalledWith(expect.stringContaining('company_registration_invitations'), ['client', 'anterior@example.com']);
+  expect(f.nextPyme.configureProductionEnvironment).not.toHaveBeenCalled();
+  expect(f.integrations.save).not.toHaveBeenCalled();
+});
+it('no cambia el correo de clientes ajenos ni si la asignación cambió durante la operación', async () => {
+  const f = setup(); f.company.registrationEmail = 'original@example.com';
+  await expect(f.service.updateAdvisorClientCredentials('client', 'other', { registrationEmail: 'nuevo@example.com' })).rejects.toThrow('cartera');
+  f.companies.findOne.mockResolvedValueOnce(null);
+  await expect(f.service.updateAdvisorClientCredentials('client', 'owner', { registrationEmail: 'nuevo@example.com' })).rejects.toThrow('cartera');
+  expect(f.company.registrationEmail).toBe('original@example.com');
+  expect(f.companies.save).not.toHaveBeenCalled(); expect(f.query).not.toHaveBeenCalled();
+});
+it.each(['inválido', '', null, 123, 'a'.repeat(255) + '@example.com'])('rechaza correos de bienvenida inválidos: %j', async registrationEmail => {
+  const f = setup();
+  await expect(f.service.updateAdvisorClientCredentials('client', 'owner', { registrationEmail } as never)).rejects.toThrow('correo');
+  expect(f.companies.save).not.toHaveBeenCalled(); expect(f.query).not.toHaveBeenCalled();
+});
+it('conserva invitaciones cuando el correo no cambia y no guarda un correo si NextPyme rechaza otro campo', async () => {
+  const f = setup(); f.company.registrationEmail = 'original@example.com';
+  await f.service.updateAdvisorClientCredentials('client', 'owner', { registrationEmail: 'original@example.com' });
+  expect(f.query).not.toHaveBeenCalled();
+  f.nextPyme.configureProductionEnvironment.mockRejectedValueOnce(new Error('Rejected'));
+  await expect(f.service.updateAdvisorClientCredentials('client', 'owner', { nextPymeToken: 'new', registrationEmail: 'nuevo@example.com' })).rejects.toThrow('Rejected');
+  expect(f.company.registrationEmail).toBe('original@example.com');
+});

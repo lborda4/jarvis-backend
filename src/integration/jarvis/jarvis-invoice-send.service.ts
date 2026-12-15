@@ -174,6 +174,7 @@ export class JarvisInvoiceSendService {
       request.customerDocumentType,
     );
     if (request.includeAttachmentInEmail !== undefined && typeof request.includeAttachmentInEmail !== 'boolean') throw new BadRequestException('La opción de envío del adjunto no es válida.');
+    if (request.recipientEmail !== undefined && (typeof request.recipientEmail !== 'string' || request.recipientEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(request.recipientEmail.trim()))) throw new BadRequestException('Revisa el correo de envío de la factura.');
     const attachment = await loadDraftAttachment(this.dataSource, companyId, kind, request.attachmentDraftId);
 
     if (request.includeAttachmentInEmail && !attachment) throw new BadRequestException('Adjunta el archivo antes de elegir enviarlo por correo.');
@@ -808,7 +809,7 @@ export class JarvisInvoiceSendService {
           if (attachment && request.includeAttachmentInEmail !== false) {
             if (!historyId) throw new Error('No se pudo guardar el historial para enviar el anexo.');
             await this.invoicePdf.sendEmail(companyId, historyId, {
-              recipientEmail: tercero.email || undefined,
+              recipientEmail: request.recipientEmail?.trim() || tercero.email || undefined,
               additionalEmails: [...(tercero.copyEmails ?? []), ...(credentials.email ? [credentials.email] : [])],
               includeAttachment: true,
             });
@@ -825,7 +826,7 @@ export class JarvisInvoiceSendService {
             token: companyToken,
             prefix: numbering.prefix,
             number: createdNumber,
-            customerEmail: tercero.email,
+            customerEmail: request.recipientEmail?.trim() || tercero.email,
             copyEmails: tercero.copyEmails ?? [],
             companyEmail: credentials.email,
             historyId,

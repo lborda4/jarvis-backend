@@ -1,3 +1,5 @@
+import { AdminServiceInvoicingController } from './admin-service-invoicing.controller';
+import { AdminServiceInvoicingService } from './admin-service-invoicing.service';
 import { AdminDianAnnouncementController, DianAnnouncementController } from './dian-announcement.controller';
 import { DianAnnouncementService } from './dian-announcement.service';
 import { AdvisorPortalService } from '../advisor/advisor-portal.service';
@@ -29,7 +31,7 @@ import { RutParserService } from './rut-parser.service';
     forwardRef(() => PlanModule),
   ],
   exports: [AdminService, AdminGuard],
-  controllers: [AdminDianAnnouncementController, DianAnnouncementController, AdminController, AdminBillingEnvironmentController, AdminPayrollNumberingController, AdminAdvisorsController, AdvisorController, AdminAdvisorSalesController],
-  providers: [DianAnnouncementService, AdvisorPortalService, AdminService, AdminGuard, AdvisorGuard, AdvisorSalesService, AdvisorPayoutsService, RutParserService, AdminBillingEnvironmentService, AdminPayrollNumberingService],
+  controllers: [AdminServiceInvoicingController, AdminDianAnnouncementController, DianAnnouncementController, AdminController, AdminBillingEnvironmentController, AdminPayrollNumberingController, AdminAdvisorsController, AdvisorController, AdminAdvisorSalesController],
+  providers: [AdminServiceInvoicingService, DianAnnouncementService, AdvisorPortalService, AdminService, AdminGuard, AdvisorGuard, AdvisorSalesService, AdvisorPayoutsService, RutParserService, AdminBillingEnvironmentService, AdminPayrollNumberingService],
 })
 export class AdminModule {}

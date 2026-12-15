@@ -60,7 +60,7 @@ export class AdvisorController {
     return this.admin.advisorClientCredentials(companyId, (await this.profile(user)).id);
   }
   @Post('companies/:companyId/credentials') async saveClientCredentials(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Body() input: { nextPymeToken?: string; idSoftware?: string | null }) {
+    @Body() input: { nextPymeToken?: string; idSoftware?: string | null; registrationEmail?: string }) {
     return this.admin.updateAdvisorClientCredentials(companyId, (await this.profile(user)).id, input);
   }
   @Post('companies/:companyId/renewal') async reportRenewal(@CurrentUser() user: AuthenticatedUser, @Param('companyId', ParseUUIDPipe) companyId: string,
