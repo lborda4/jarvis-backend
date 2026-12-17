@@ -18,6 +18,7 @@ function setup() {
     findOne: jest.fn(async () => company),
   };
   const otherRepository = {
+    find: jest.fn().mockResolvedValue([]),
     findOne: jest.fn().mockResolvedValue(null),
     create: jest.fn((value) => value),
     save: jest.fn(async (value) => value),
@@ -25,6 +26,7 @@ function setup() {
   const dataSource = {
     query: jest.fn().mockResolvedValue([]),
     transaction: jest.fn(async (callback) => callback({
+      query: dataSource.query,
       getRepository: (entity) => entity === Company ? companies : otherRepository,
     })),
   };
@@ -48,7 +50,7 @@ describe('Configuración NextPyme de empresa desde admin', () => {
     expect(nextPyme.configureProductionEnvironment).toHaveBeenCalledWith('company-token');
     expect(result.company.nextPymeToken).toBe('company-token');
     expect(result.company.billingCycle).toBe('MONTHLY');
-    expect(result.company.subscriptionDueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(result.company.subscriptionDueDate).toBeNull();
     expect(nextPyme.configureProductionEnvironment.mock.invocationCallOrder[0])
       .toBeLessThan(companies.save.mock.invocationCallOrder[0]);
   });

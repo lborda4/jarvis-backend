@@ -1,3 +1,4 @@
+import { invoiceResponseForLog } from './nextpyme-invoice-response-log';
 import { installSharedDemoTransport } from './shared-demo-http';
 import { SharedDemoTransport } from './shared-demo-transport';
 import { radianResponseForLog } from './nextpyme-radian-response-log';
@@ -28,6 +29,8 @@ import {
   UnknownRecord,
 } from './nextpyme-record-scan.helper';
 import { parseDianValidationResult } from './nextpyme-dian-validation.helper';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { mapInvoiceXmlToPurchaseInvoiceDownload } from '../../../electronic-document/mappers/invoice-xml-to-purchase-invoice-download.mapper';
 
 export type NextPymePayrollResolutionPayload = {
   type_document_id: 9 | 10; prefix: 'NI' | 'NA'; from: number; to: number;
@@ -1120,7 +1123,7 @@ export class NextPymeApiClient {
       if (endpointPath === 'invoice') {
         console.log(
           `[NextPyme invoice] Respuesta HTTP ${response.status}:`,
-          JSON.stringify(response.data, null, 2),
+          JSON.stringify(invoiceResponseForLog(response.data, token), null, 2),
         );
       } else {
         this.logger.log(
@@ -1189,9 +1192,61 @@ export class NextPymeApiClient {
         throw error;
       }
 
-      throw new BadGatewayException(
-        `No fue posible crear ${documentLabelForErrors}. Intenta nuevamente.`,
-      );
+      const code = axios.isAxiosError(error) && /^[A-Z0-9_]{1,40}$/.test(error.code ?? '') ? error.code : 'UNKNOWN';
+      this.logger.warn(`[${endpointPath}] Emisión sin confirmación code=${code}; no se reintentó el POST.`);
+      throw new BadGatewayException({
+        code: 'JARVIS_DOCUMENT_UNCONFIRMED',
+        message: 'No se pudo confirmar el resultado del envío. El documento puede estar emitido en la DIAN. Revisa el historial antes de volver a enviarlo.',
+      });
+    }
+  }
+
+  /** Confirm an uncertain sales invoice using read operations only; never repeat issuance. */
+  async recoverAcceptedInvoiceByNumber(expected: {
+    prefix: string; number: number; issuerNit: string; customerIdentification: string;
+    issueDate: string; currency: string; payableAmount: string;
+  }, companyToken: string): Promise<UnknownRecord | null> {
+    const token = this.requireToken(companyToken);
+    const normalizeNit = (value: string | null | undefined) => String(value ?? '').replace(/[.\s]/g, '').replace(/-\d$/, '');
+    const issuerNit = normalizeNit(expected.issuerNit);
+    if (!/^\d{5,15}$/.test(issuerNit) || !/^[A-Za-z0-9_-]{1,30}$/.test(expected.prefix) ||
+        !Number.isSafeInteger(expected.number) || expected.number < 1 || !expected.customerIdentification) return null;
+    try {
+      const filename = `FES-${expected.prefix}${expected.number}.xml`;
+      const xml = (await this.downloadInvoiceXml(issuerNit, filename, token)).toString('utf8');
+      const parser = new XMLParser({ removeNSPrefix: true, ignoreAttributes: false, parseTagValue: false });
+      const parse = (value: string) => {
+        if (/<!DOCTYPE|<!ENTITY/i.test(value) || XMLValidator.validate(value) !== true) throw new Error('Invalid recovery XML');
+        return parser.parse(value) as Record<string, any>;
+      };
+      let root = parse(xml);
+      if (!root.Invoice && root.AttachedDocument) {
+        const nested = root.AttachedDocument.Attachment?.ExternalReference?.Description;
+        if (typeof nested !== 'string') return null;
+        root = parse(nested);
+      }
+      const invoice = root.Invoice;
+      if (!invoice || Array.isArray(invoice)) return null;
+      const scalar = (value: any): string => String(value && typeof value === 'object' ? value['#text'] ?? '' : value ?? '').trim();
+      const cufe = scalar(invoice.UUID);
+      if (!/^[a-f0-9]{96}$/i.test(cufe) || scalar(invoice.ProfileExecutionID) !== '1') return null;
+      const data = mapInvoiceXmlToPurchaseInvoiceDownload(xml, 'recovery', cufe);
+      if (data.invoiceNumber !== `${expected.prefix}${expected.number}` ||
+          normalizeNit(data.issuer.documentNumber) !== issuerNit ||
+          normalizeNit(data.buyer.documentNumber) !== normalizeNit(expected.customerIdentification) ||
+          data.issueDate !== expected.issueDate || data.currency !== expected.currency ||
+          !Number.isFinite(Number(expected.payableAmount)) || Math.abs(data.total - Number(expected.payableAmount)) > 0.005) return null;
+      const response = await firstValueFrom(this.httpService.post<unknown>(
+        this.getBaseUrl() + '/status/document/' + encodeURIComponent(cufe), {},
+        { headers: this.buildAuthHeaders(token), timeout: 20000, maxRedirects: 0, validateStatus: () => true },
+      ));
+      if (response.status < 200 || response.status >= 300 || parseDianValidationResult(response.data)?.isValid !== true) return null;
+      this.logger.log(`[invoice] Emisión confirmada por consulta para ${expected.prefix}${expected.number}; no se repitió el envío.`);
+      return { success: true, id: cufe, cufe, prefix: expected.prefix, number: expected.number,
+        consecutive: data.invoiceNumber, xml, ResponseDian: { IsValid: true } };
+    } catch {
+      this.logger.warn(`[invoice] Continúa pendiente la confirmación de ${expected.prefix}${expected.number}.`);
+      return null;
     }
   }
 

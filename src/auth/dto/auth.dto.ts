@@ -18,6 +18,7 @@ export class RefreshTokenRequestDto {
 }
 
 export class AuthUserDto {
+  billingStatus?: import('../../plan/session-billing-status').SessionBillingStatus | null;
   id: string;
   name: string;
   email: string;

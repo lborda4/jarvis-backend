@@ -11,7 +11,7 @@ function setup() {
   const query = jest.fn(async () => [] as any[]);
   const manager: any = { query, getRepository: entity => entity === Company ? companies : entity === Integration ? integrations : null };
   const db: any = { transaction: work => work(manager) };
-  const nextPyme = { configureProductionEnvironment: jest.fn().mockResolvedValue({ success: true }), configureBillingEnvironment: jest.fn().mockResolvedValue({ success: true }) };
+  const nextPyme = { getCertificateTerm: jest.fn().mockResolvedValue({ startsAt: '2026-01-01T15:00:00Z', endsAt: '2027-01-01T15:00:00Z', checkedAt: '2026-12-16T15:00:00Z' }), configureProductionEnvironment: jest.fn().mockResolvedValue({ success: true }), configureBillingEnvironment: jest.fn().mockResolvedValue({ success: true }) };
   const service = new AdminService(db, { findById: jest.fn(async () => company) } as never, {} as never, {} as never, {} as never, {} as never, {} as never, nextPyme as never);
   return { service, company, integration, companies, integrations, nextPyme, query };
 }

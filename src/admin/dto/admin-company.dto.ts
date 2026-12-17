@@ -60,7 +60,7 @@ export class AdminPlanDto {
 export class AdminIntegrationItemDto {
   @ApiPropertyOptional({ nullable: true, description: 'Período de cupo nuevo, independiente del historial anterior.' })
   jarvisDocumentCycle?: JarvisDocumentCycle | null;
-  @ApiPropertyOptional({ nullable: true, description: 'Vigencia del certificado consultada exclusivamente al asignar un plan Jarvis.' })
+  @ApiPropertyOptional({ nullable: true, description: 'Vigencia del certificado consultada al asignar un plan Jarvis o al completar fechas faltantes en seguimiento.' })
   jarvisCertificateTerm?: JarvisCertificateTerm | null;
   @ApiPropertyOptional({ description: 'Paquete inicial pendiente de asignar en NextPyme, incluida su reserva.' })
   pendingInitialDocuments?: number;

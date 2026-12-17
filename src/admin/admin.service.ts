@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { assignWelcomeEmail } from './company-welcome-email';
 import { applyCompanyAdvisor } from '../auth/helpers/company-advisor-assignment';
 import { BillingOrder } from '../billing/billing-order.entity';
@@ -19,6 +20,7 @@ import type { BoldCredentials } from '../integration/interfaces/integration-cred
 import { SaveAdminBoldCredentialsDto, AdminBoldCredentialsStatusDto } from './dto/admin-bold-credentials.dto';
 import { readCompanyAiContext, validateCompanyAiContext } from '../company/company-ai-context';
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Inject,
@@ -91,6 +93,7 @@ const ALLOWED_INTEGRATIONS = new Set<IntegrationProvider>([
 @Injectable()
 export class AdminService {
   private readonly catalogCache = new ReadCache();
+  private readonly certificateTrackingCache = new ReadCache(256);
   constructor(
     private readonly dataSource: DataSource,
     private readonly companiesRepository: CompaniesRepository,
@@ -384,8 +387,6 @@ export class AdminService {
         else await this.nextPymeApiClient.configureProductionEnvironment(token);
         company.nextPymeToken = token;
       }
-      if (email !== undefined) await assignWelcomeEmail(manager, company, email);
-      if (token || email !== undefined) await companies.save(company);
       if (input.idSoftware !== undefined) {
         for (const integration of targets) {
           const credentials = { ...integration.credentials } as Record<string, unknown>;
@@ -393,9 +394,14 @@ export class AdminService {
           if (input.idSoftware?.trim()) credentials.id_software = input.idSoftware.trim();
           else delete credentials.id_software;
           integration.credentials = credentials;
-          await integrations.save(integration);
         }
       }
+      const jarvis = targets.find(item => item.provider === IntegrationProvider.JARVIS);
+      const credentialsChanged = Boolean(token) || input.idSoftware !== undefined;
+      if (credentialsChanged && jarvis) jarvis.jarvisCertificateTerm = await this.readCredentialCertificate(company, targets);
+      if (email !== undefined) await assignWelcomeEmail(manager, company, email);
+      if (token || email !== undefined) await companies.save(company);
+      for (const integration of targets) if (input.idSoftware !== undefined || (credentialsChanged && integration === jarvis)) await integrations.save(integration);
     }));
     return { message: 'Configuración del cliente guardada.' };
   }
@@ -914,27 +920,7 @@ export class AdminService {
     request: UpdateCompanyNextPymeTokenRequestDto,
     _adminUserId: string,
   ): Promise<UpdateCompanyNextPymeTokenResponseDto> {
-    const company = await this.companiesRepository.findById(companyId);
-
-    if (!company) {
-      throw new NotFoundException('Empresa no encontrada.');
-    }
-
-    const nextPymeToken = request.nextPymeToken?.trim() || null;
-    const saved = await withBillingOperation(this.dataSource, companyId, 'configure', async () => {
-      const [state] = await this.dataSource.query('SELECT configuration FROM jarvis_billing_environments WHERE company_id=$1', [companyId]);
-      const selectedEnvironment = state?.configuration?.pending ? state.configuration.target : state?.configuration?.current;
-      if (nextPymeToken) {
-        if (selectedEnvironment === 2) await this.nextPymeApiClient.configureBillingEnvironment(2, nextPymeToken);
-        else await this.nextPymeApiClient.configureProductionEnvironment(nextPymeToken);
-      }
-      company.nextPymeToken = nextPymeToken;
-      return this.companiesRepository.save(company);
-    });
-
-    return {
-      company: this.mapCompany(saved),
-    };
+    return { company: this.mapCompany(await this.saveNextPymeCredentials(companyId, request)) };
   }
 
   async updateIdSoftware(
@@ -942,49 +928,52 @@ export class AdminService {
     request: UpdateCompanySoftwareRequestDto,
     _adminUserId: string,
   ): Promise<UpdateCompanyTechnicalKeyResponseDto> {
-    const company = await this.companiesRepository.findById(companyId);
+    return { company: this.mapCompany(await this.saveNextPymeCredentials(companyId, request)) };
+  }
 
-    if (!company) {
-      throw new NotFoundException('Empresa no encontrada.');
-    }
+  private async readCredentialCertificate(company: Company, targets: Integration[]): Promise<JarvisCertificateTerm | null> {
+    const jarvis = targets.find(item => item.provider === IntegrationProvider.JARVIS);
+    if (company.isDemo || !jarvis || !company.nextPymeToken?.trim() || !this.credentialField(jarvis.credentials, 'id_software', 'idSoftware')) return null;
+    try { return await this.nextPymeApiClient.getCertificateTerm(company.nit, company.nextPymeToken.trim()); }
+    catch { throw new BadGatewayException('No se pudo consultar el vencimiento del certificado digital en NextPyme. No se guardó la configuración. Intenta nuevamente.'); }
+  }
 
-    const jarvis = await this.integrationsRepository.findByCompanyAndProvider(
-      companyId,
-      IntegrationProvider.JARVIS,
-    );
-    const siigo = await this.integrationsRepository.findByCompanyAndProvider(
-      companyId,
-      IntegrationProvider.SIIGO,
-    );
-    const targets = [jarvis, siigo].filter(
-      (item): item is Integration => Boolean(item),
-    );
-
-    if (targets.length === 0) {
-      throw new BadRequestException(
-        'La empresa no tiene una integración SIIGO o Jarvis donde guardar el IDSoftware.',
-      );
-    }
-
-    for (const integration of targets) {
-      if (request.idSoftware != null && typeof request.idSoftware !== 'string') throw new BadRequestException('IDSoftware debe ser texto.');
-      const credentials = { ...(integration.credentials ?? {}) } as Record<string, unknown>;
-      const softwareId = request.idSoftware?.trim();
-      if (softwareId) credentials.id_software = softwareId;
-      else delete credentials.id_software;
-      delete credentials.idSoftware;
-      delete credentials.IDSoftware;
-      integration.credentials = credentials;
-      await this.integrationsRepository.save(integration);
-    }
-
-    const updated = (
-      await this.companiesRepository.findAllWithIntegrations(companyId)
-    ).find((item) => item.id === companyId);
-
-    return {
-      company: this.mapCompany(updated ?? company),
-    };
+  /** Credentials and certificate are committed together. This never renews a plan or resets document consumption. */
+  private async saveNextPymeCredentials(companyId: string, input: { nextPymeToken?: string | null; idSoftware?: string | null }): Promise<Company> {
+    if (input.idSoftware != null && typeof input.idSoftware !== 'string') throw new BadRequestException('IDSoftware debe ser texto.');
+    return withBillingOperation(this.dataSource, companyId, 'configure', async () => this.dataSource.transaction(async manager => {
+      const companies = manager.getRepository(Company);
+      const company = await companies.findOne({ where: { id: companyId }, lock: { mode: 'pessimistic_write' } });
+      if (!company) throw new NotFoundException('Empresa no encontrada.');
+      const integrations = manager.getRepository(Integration);
+      const all = await integrations.find({ where: { companyId, active: true }, relations: { plan: true } });
+      const targets = all.filter(item => [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(item.provider));
+      if (input.idSoftware !== undefined && !targets.length) throw new BadRequestException('La empresa no tiene una integración SIIGO o Jarvis donde guardar el IDSoftware.');
+      if (input.nextPymeToken !== undefined) {
+        const token = input.nextPymeToken?.trim() || null;
+        if (token) {
+          const [state] = await manager.query('SELECT configuration FROM jarvis_billing_environments WHERE company_id=$1', [companyId]);
+          const environment = state?.configuration?.pending ? state.configuration.target : state?.configuration?.current;
+          if (environment === 2) await this.nextPymeApiClient.configureBillingEnvironment(2, token);
+          else await this.nextPymeApiClient.configureProductionEnvironment(token);
+        }
+        company.nextPymeToken = token;
+      }
+      if (input.idSoftware !== undefined) for (const integration of targets) {
+        const credentials = { ...integration.credentials } as Record<string, unknown>;
+        delete credentials.idSoftware; delete credentials.IDSoftware;
+        if (input.idSoftware?.trim()) credentials.id_software = input.idSoftware.trim();
+        else delete credentials.id_software;
+        integration.credentials = credentials;
+      }
+      const jarvis = targets.find(item => item.provider === IntegrationProvider.JARVIS);
+      const term = await this.readCredentialCertificate(company, targets);
+      if (jarvis) jarvis.jarvisCertificateTerm = term;
+      if (input.nextPymeToken !== undefined) await companies.save(company);
+      for (const integration of targets) if (integration === jarvis || input.idSoftware !== undefined) await integrations.save(integration);
+      company.integrations = all;
+      return company;
+    }));
   }
 
   async updateTechnicalKey(
@@ -1415,6 +1404,7 @@ export class AdminService {
 
   private async mapCompanyWithDocumentQuotas(company: Company): Promise<AdminCompanyListItemDto> {
     const item = this.mapCompany(company);
+    await this.completeTrackingCertificate(company, item);
     item.clientStatus = await clientLifecycleStatus(company, this.dataSource);
     await Promise.all(item.integrations.map(async integration => {
       const source = company.integrations?.find(value => value.id === integration.id);
@@ -1427,6 +1417,22 @@ export class AdminService {
       };
     }));
     return item;
+  }
+
+  /** Read missing legacy certificate dates on demand; never assign a plan or restart its document cycle. */
+  private async completeTrackingCertificate(company: Company, item: AdminCompanyListItemDto): Promise<void> {
+    const integration = item.integrations.find(value => value.provider === IntegrationProvider.JARVIS && value.active !== false);
+    if (!integration || company.isDemo || !company.nextPymeToken?.trim()) return;
+    if (integration.jarvisCertificateTerm?.endsAt && Number.isFinite(Date.parse(integration.jarvisCertificateTerm.endsAt))) return;
+    // Passive cache also coalesces simultaneous list/detail reads. A token change cannot reuse another connection's result.
+    const key = createHash('sha256').update(JSON.stringify([company.id, company.nit, company.nextPymeToken])).digest('hex');
+    const term = await this.certificateTrackingCache.get<JarvisCertificateTerm | null>(key, 60_000, async () => {
+      try { return await this.readJarvisCertificateTerm(company.nit, company.nextPymeToken); }
+      catch { return null; } // An unavailable certificate must not hide the client list or invent an expiry date.
+    });
+    if (!term) return;
+    integration.jarvisCertificateTerm = term;
+    item.subscriptionDueDate = companyTrackingDueDate({ integrations: item.integrations });
   }
 
   private mapCompany(company: Company): AdminCompanyListItemDto {

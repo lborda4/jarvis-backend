@@ -20,9 +20,8 @@ import * as bcrypt from 'bcrypt';
 import { DataSource } from 'typeorm';
 import { Company } from '../company/entities/company.entity';
 import { AppConfiguration } from '../config/configuration';
-import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 import { PlanSubscriptionService } from '../plan/plan-subscription.service';
-import type { DocumentQuotaNotice } from '../plan/plan-subscription.service';
+import type { SessionBillingStatus } from '../plan/session-billing-status';
 import { UserCompany } from './entities/user-company.entity';
 import { User } from './entities/user.entity';
 import {
@@ -365,12 +364,8 @@ export class AuthService {
       );
     }
 
-    return buildAuthMeResponse(
-      user,
-      userCompany.company,
-      companies,
-      await this.resolveJarvisQuotaNotice(userCompany.company.id),
-    );
+    const billingStatus = await this.resolveSessionBillingStatus(userCompany.company.id);
+    return buildAuthMeResponse(user, userCompany.company, companies, null, billingStatus);
   }
 
   private async buildAuthResponse(
@@ -380,31 +375,23 @@ export class AuthService {
     const tokens = await this.generateTokens(user, company?.id ?? null);
     const companies = company ? await this.listCompaniesForUser(user.id, user.role) : [];
 
+    const billingStatus = await this.resolveSessionBillingStatus(company?.id);
     return buildAuthTokensResponse(
       tokens.accessToken,
       tokens.refreshToken,
       user,
       company,
       companies,
-      await this.resolveJarvisQuotaNotice(company?.id),
+      null,
+      billingStatus,
     );
   }
 
-  private async resolveJarvisQuotaNotice(
-    companyId?: string | null,
-  ): Promise<DocumentQuotaNotice | null> {
-    const trimmed = companyId?.trim();
-    if (!trimmed) {
-      return null;
-    }
-
-    try {
-      const subscription = await this.planSubscriptionService.getSubscription(
-        trimmed,
-        IntegrationProvider.JARVIS,
-      );
-      return subscription.quotaNotice ?? null;
-    } catch {
+  private async resolveSessionBillingStatus(companyId?: string | null): Promise<SessionBillingStatus | null> {
+    if (!companyId?.trim()) return null;
+    try { return await this.planSubscriptionService.getSessionBillingStatus(companyId.trim()); }
+    catch {
+      this.logger.warn('No fue posible cargar el resumen de vigencias y documentos de la sesión.');
       return null;
     }
   }

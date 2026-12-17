@@ -178,3 +178,21 @@ describe('enlaces a notas de la factura', () => {
     expect(result.items[0]).toMatchObject({ relatedCreditNotes: [{ id: 'nc', prefix: 'NC', number: '1' }], relatedDebitNotes: [{ id: 'nd', prefix: 'ND', number: '1' }] });
   });
 });
+
+describe('reservas de documentos emitidos y pendientes', () => {
+  it('conserva el estado real de reservas sin historial y omite duplicados por emisor, tipo, prefijo y consecutivo', async () => {
+    const items = ['RESERVED', 'SENDING', 'UNCERTAIN', 'SENT'].map(reservationStatus => ({
+      id: reservationStatus, status: 'SAVED', reservationStatus, total: '100',
+    }));
+    const query = jest.fn().mockResolvedValueOnce([{ total: '4' }]).mockResolvedValueOnce(items);
+    const result = await new JarvisInvoiceHistoryService({ query } as never).list('owner');
+    expect(result.items.map(item => item.reservationStatus)).toEqual(['RESERVED', 'SENDING', 'UNCERTAIN', 'SENT']);
+    for (const [sql] of query.mock.calls) {
+      expect(sql).toContain('reserved.status, NULL::jsonb');
+      expect(sql).toContain('NOT EXISTS (SELECT 1 FROM jarvis_sales_invoices issued');
+      expect(sql).toContain('issued.company_id=draft.company_id AND issued.document_kind=draft.document_kind');
+      expect(sql).toContain('issued.prefix=reserved.prefix');
+      expect(sql).toContain('issued.number=reserved.number::text OR issued.number=CONCAT(reserved.prefix,reserved.number)');
+    }
+  });
+});

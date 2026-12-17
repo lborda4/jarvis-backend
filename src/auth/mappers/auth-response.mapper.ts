@@ -1,3 +1,4 @@
+import type { SessionBillingStatus } from '../../plan/session-billing-status';
 import { Company } from '../../company/entities/company.entity';
 import { DEFAULT_JARVIS_MODULES } from '../../company/jarvis-modules';
 import { User } from '../entities/user.entity';
@@ -39,6 +40,7 @@ export function buildAuthTokensResponse(
   company: Company | null,
   companies: Company[] = company ? [company] : [],
   documentQuotaNotice?: DocumentQuotaNoticeDto | null,
+  billingStatus?: SessionBillingStatus | null,
 ): AuthTokensResponseDto {
   const companyDto = company ? mapCompanyToAuthCompanyDto(company) : null;
   const companiesDto = companies.map(mapCompanyToAuthCompanyDto);
@@ -46,7 +48,7 @@ export function buildAuthTokensResponse(
   return {
     accessToken,
     refreshToken,
-    user: mapUserToAuthUserDto(user, company),
+    user: { ...mapUserToAuthUserDto(user, company), ...(billingStatus && billingStatus.companyId === company?.id ? { billingStatus } : {}) },
     company: companyDto,
     companies: companiesDto,
     ...(documentQuotaNotice ? { documentQuotaNotice } : {}),
@@ -58,11 +60,12 @@ export function buildAuthMeResponse(
   company: Company | null,
   companies: Company[] = company ? [company] : [],
   documentQuotaNotice?: DocumentQuotaNoticeDto | null,
+  billingStatus?: SessionBillingStatus | null,
 ): AuthMeResponseDto {
   const companyDto = company ? mapCompanyToAuthCompanyDto(company) : null;
 
   return {
-    user: mapUserToAuthUserDto(user, company),
+    user: { ...mapUserToAuthUserDto(user, company), ...(billingStatus && billingStatus.companyId === company?.id ? { billingStatus } : {}) },
     company: companyDto,
     companies: companies.map(mapCompanyToAuthCompanyDto),
     ...(documentQuotaNotice ? { documentQuotaNotice } : {}),

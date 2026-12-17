@@ -1,3 +1,5 @@
+jest.mock('../integration/jarvis/helpers/jarvis-billing-operation', () => ({ withBillingOperation: (_db: unknown, _id: string, _kind: string, work: () => Promise<unknown>) => work() }));
+import { Company } from '../company/entities/company.entity';
 import { AdminService } from './admin.service';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 
@@ -49,7 +51,7 @@ function setup() {
     save: jest.fn(async (value) => value),
   };
   const service = new AdminService(
-    {} as never,
+    { transaction: async (work: any) => work({ getRepository: (entity: unknown) => entity === Company ? { findOne: async () => company } : { find: async () => [{ ...company.integrations[0], ...jarvis }], save: async (value: any) => { jarvis.credentials = value.credentials; return integrations.save(value); } } }) } as never,
     companies as never,
     {} as never,
     integrations as never,

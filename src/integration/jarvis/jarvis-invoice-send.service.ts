@@ -1,3 +1,4 @@
+import { invoiceResponseForLog } from './nextpyme/nextpyme-invoice-response-log';
 import { creditUnlimitedNote } from './helpers/unlimited-note-credit';
 import { withBillingOperation } from './helpers/jarvis-billing-operation';
 import { checkInvoiceNoteEligibility } from './helpers/jarvis-invoice-note-eligibility.helper';
@@ -736,10 +737,21 @@ export class JarvisInvoiceSendService {
                   name: (request.customerName?.trim() || tercero.name).trim(),
                 },
               }, companyToken)
-            : this.nextPymeApiClient.createInvoice(payload, companyToken));
+            : this.nextPymeApiClient.createInvoice(payload, companyToken)).catch(async failure => {
+              // A lost response is not a rejection. Read back this reserved number before reporting uncertainty.
+              if (!isSaleInvoice || !request.draftId || failure instanceof JarvisDocumentRejectionException) throw failure;
+              try {
+                const recovered = await this.nextPymeApiClient.recoverAcceptedInvoiceByNumber({
+                  prefix: numbering.prefix, number: numbering.number, issuerNit: company.nit,
+                  customerIdentification, issueDate, currency, payableAmount: formatMoney(payable),
+                }, companyToken);
+                if (recovered) return recovered;
+              } catch { /* Preserve the original uncertainty when confirmation is unavailable. */ }
+              throw failure;
+            });
 
           this.logger.log(
-            `[companyId=${companyId}] Respuesta NextPyme ${JSON.stringify(created)}`,
+            `[companyId=${companyId}] Respuesta NextPyme ${JSON.stringify(isSaleInvoice ? invoiceResponseForLog(created, companyToken) : created)}`,
           );
 
           const createdId = readNextPymeCreatedId(

@@ -1,3 +1,4 @@
+import { DOWNLOAD_XML } from '../../../electronic-document/mappers/invoice-xml-download.fixture';
 import { of, throwError } from 'rxjs';
 import { NextPymeApiClient } from './nextpyme-api.client';
 import { JarvisDocumentRejectionException } from '../helpers/jarvis-document-rejection.exception';
@@ -1052,4 +1053,87 @@ it('consulta el vencimiento real del certificado por NIT en certificates-listing
   expect((await client.getCertificateTerm('900123456-7', ' company-token ')).endsAt).toBe('2027-11-15T17:00:00.000Z');
   expect(httpService.get).toHaveBeenCalledWith('https://api.nextpyme.plus/api/ubl2.1/certificates-listing/900123456',
     expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer company-token' }) }));
+});
+
+describe('emisión con respuesta perdida', () => {
+  it('identifica la incertidumbre sin reintentar el POST ni filtrar el token', async () => {
+    const { client, httpService } = buildClient();
+    const logger = jest.spyOn((client as any).logger, 'warn').mockImplementation(() => undefined);
+    httpService.post.mockReturnValue(throwError(() => ({ isAxiosError: true, code: 'ECONNABORTED', config: { headers: { Authorization: 'Bearer private-token' } } })));
+    const error = await client.createInvoice({ prefix: 'FVJ', number: 14 } as any, 'private-token').catch(error => error);
+    expect(error.getResponse()).toMatchObject({ code: 'JARVIS_DOCUMENT_UNCONFIRMED', message: expect.stringContaining('puede estar emitido en la DIAN') });
+    expect(error.message).not.toContain('Intenta nuevamente');
+    expect(httpService.post).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(logger.mock.calls)).toContain('ECONNABORTED');
+    expect(JSON.stringify(logger.mock.calls)).not.toContain('private-token');
+    logger.mockRestore();
+  });
+  it('distingue un rechazo definitivo para permitir corregir el mismo borrador', () => {
+    const rejection = new JarvisDocumentRejectionException('La DIAN rechazó la factura.');
+    expect(rejection.getResponse()).toMatchObject({ code: 'JARVIS_DOCUMENT_REJECTED', message: 'La DIAN rechazó la factura.' });
+  });
+});
+
+describe('confirmación de la factura después de perder la respuesta de emisión', () => {
+  const cufe = 'a'.repeat(96);
+  const xml = DOWNLOAD_XML.replace(/cufe-123/g, cufe).replace('<cbc:ID>XML1</cbc:ID>', '<cbc:ProfileExecutionID>1</cbc:ProfileExecutionID><cbc:ID>XML1</cbc:ID>');
+  const expected = { prefix: 'XML', number: 1, issuerNit: '001234567', customerIdentification: '900123456', issueDate: '2026-09-01', currency: 'COP', payableAmount: '238.00' };
+  function setupRecovery(body = xml) {
+    const result = buildClient();
+    result.httpService.get.mockReturnValue(of({ status: 200, data: Buffer.from(body) }));
+    result.httpService.post.mockReturnValue(of({ status: 200, data: { ResponseDian: { IsValid: 'true' } } }));
+    return result;
+  }
+  it('verifica XML y aceptación real con el token del emisor sin invocar invoice', async () => {
+    const { client, httpService } = setupRecovery();
+    await expect(client.recoverAcceptedInvoiceByNumber(expected, ' company-token ')).resolves.toMatchObject({ success: true, cufe, number: 1, consecutive: 'XML1', xml });
+    expect(httpService.get).toHaveBeenCalledTimes(1);
+    expect(httpService.get).toHaveBeenCalledWith('https://nextpyme.example/download/001234567/FES-XML1.xml', expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer company-token' }) }));
+    expect(httpService.post).toHaveBeenCalledTimes(1);
+    expect(httpService.post).toHaveBeenCalledWith('https://nextpyme.example/status/document/' + cufe, {}, expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer company-token' }) }));
+  });
+  it.each([
+    { ...expected, number: 2 }, { ...expected, issuerNit: '900999999' },
+    { ...expected, customerIdentification: '900999999' }, { ...expected, issueDate: '2026-09-02' },
+    { ...expected, currency: 'USD' }, { ...expected, payableAmount: '239.00' },
+  ])('no confirma otro documento o una factura con datos distintos: %j', async mismatch => {
+    const { client, httpService } = setupRecovery();
+    expect(await client.recoverAcceptedInvoiceByNumber(mismatch, 'company-token')).toBeNull();
+    expect(httpService.post).not.toHaveBeenCalled();
+  });
+  it.each([undefined, false, 'false'])('no confunde HTTP 200 con aceptación de DIAN: %s', async IsValid => {
+    const { client, httpService } = setupRecovery();
+    httpService.post.mockReturnValue(of({ status: 200, data: { success: true, ResponseDian: { IsValid } } }));
+    expect(await client.recoverAcceptedInvoiceByNumber(expected, 'company-token')).toBeNull();
+  });
+  it('deja pendiente una consulta que también pierde su respuesta, sin reemitir', async () => {
+    const { client, httpService } = setupRecovery();
+    httpService.post.mockReturnValue(throwError(() => new Error('timeout')));
+    expect(await client.recoverAcceptedInvoiceByNumber(expected, 'company-token')).toBeNull();
+    expect(httpService.get).toHaveBeenCalledTimes(1);
+    expect(httpService.post).toHaveBeenCalledTimes(1);
+  });
+  it('no confirma el XML de habilitación ni un XML con entidades', async () => {
+    for (const invalid of [xml.replace('<cbc:ProfileExecutionID>1', '<cbc:ProfileExecutionID>2'), '<!DOCTYPE Invoice [<!ENTITY data "private">]>' + xml]) {
+      const { client, httpService } = setupRecovery(invalid);
+      expect(await client.recoverAcceptedInvoiceByNumber(expected, 'company-token')).toBeNull();
+      expect(httpService.post).not.toHaveBeenCalled();
+    }
+  });
+});
+
+it('limita el log de emisión a los campos seleccionados sin alterar la respuesta procesada', async () => {
+  const { client, httpService } = buildClient();
+  const response = { success: true, message: 'AttachedDocument #FVJ13 generada con éxito', send_email_success: false,
+    send_email_date_time: null, ResponseDian: { IsValid: true, StatusCode: '00', XmlBytesBase64: 'DIAN_XML_PRIVATE' },
+    xml: 'INVOICE_XML_PRIVATE', pdf: 'INVOICE_PDF_PRIVATE' };
+  httpService.post.mockReturnValue(of({ status: 200, data: response }));
+  const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    await expect(client.createInvoice({ number: 13, prefix: 'FVJ' } as any, 'company-token')).resolves.toBe(response);
+    expect(log).toHaveBeenCalledWith('[NextPyme invoice] Respuesta HTTP 200:', JSON.stringify({ success: true,
+      message: response.message, send_email_success: false, send_email_date_time: null,
+      ResponseDian: { IsValid: true, StatusCode: '00' } }, null, 2));
+    expect(JSON.stringify(log.mock.calls)).not.toContain('_PRIVATE');
+  } finally { log.mockRestore(); }
 });

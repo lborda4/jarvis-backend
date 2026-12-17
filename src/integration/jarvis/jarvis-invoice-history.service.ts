@@ -62,7 +62,7 @@ export class JarvisInvoiceHistoryService {
       SELECT id, provider_id AS "providerId", prefix, number,
         issue_date::text AS "issueDate", customer_name AS "customerName",
         customer_identification AS "customerIdentification", currency, total::text AS total,
-        cufe, sent_at AS "sentAt", 'SENT'::text AS status,
+        cufe, sent_at AS "sentAt", 'SENT'::text AS status, NULL::text AS "reservationStatus",
         jsonb_build_object('items', source_request->'items', 'retentions', source_request->'retentions', 'discountAmount', source_request->'discountAmount') AS "monetaryRequest"
       FROM jarvis_sales_invoices WHERE company_id=$1 AND document_kind=$2
       UNION ALL
@@ -70,11 +70,15 @@ export class JarvisInvoiceHistoryService {
         COALESCE(state->>'issueDate',''), COALESCE(state->'selectedCustomer'->>'name',''),
         COALESCE(state->'selectedCustomer'->>'document_number',''), COALESCE(state->>'currency','COP'),
         CASE WHEN state->>'documentTotal' ~ '^-?[0-9]+([.][0-9]+)?$' THEN state->>'documentTotal' ELSE '' END,
-        NULL::text, updated_at, 'SAVED'::text, NULL::jsonb
+        NULL::text, updated_at, 'SAVED'::text, reserved.status, NULL::jsonb
       FROM jarvis_invoice_drafts draft LEFT JOIN jarvis_document_number_reservations reserved
         ON reserved.draft_id=draft.id AND reserved.company_id=draft.company_id AND reserved.document_kind=draft.document_kind
       WHERE draft.company_id=$1 AND draft.document_kind=$2
         AND (COALESCE(reserved.status,'RESERVED')<>'SENT' OR reserved.history_id IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM jarvis_sales_invoices issued
+          WHERE issued.company_id=draft.company_id AND issued.document_kind=draft.document_kind
+            AND issued.prefix=reserved.prefix
+            AND (issued.number=reserved.number::text OR issued.number=CONCAT(reserved.prefix,reserved.number)))
         AND NOT (draft.document_kind='ELECTRONIC_INVOICE' AND COALESCE(state->>'importSource','')='sales-excel-v1'
           AND COALESCE(state->'importDelivery'->>'status','')='sent')
     )`;

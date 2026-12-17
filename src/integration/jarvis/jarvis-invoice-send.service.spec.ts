@@ -45,7 +45,7 @@ function setup(
   };
   const dataSource = { createQueryRunner: jest.fn(() => queryRunner), query: jest.fn().mockResolvedValue([]) };
   const companies = { findById: jest.fn().mockResolvedValue({ nextPymeToken: token }) };
-  const client = { createDebitNote: jest.fn().mockResolvedValue({ cude: 'debit-code' }), createCreditNote: jest.fn().mockResolvedValue({ cude: 'credit-code' }), createSupportCreditNote: jest.fn().mockResolvedValue({ cuds: 'adjustment-code' }), createSupportDocument: jest.fn().mockResolvedValue({ cuds: "support-code" }), createInvoice: jest.fn().mockResolvedValue({ success: true }), sendDocumentEmail: jest.fn().mockResolvedValue({ success: true }) };
+  const client = { recoverAcceptedInvoiceByNumber: jest.fn().mockResolvedValue(null), createDebitNote: jest.fn().mockResolvedValue({ cude: 'debit-code' }), createCreditNote: jest.fn().mockResolvedValue({ cude: 'credit-code' }), createSupportCreditNote: jest.fn().mockResolvedValue({ cuds: 'adjustment-code' }), createSupportDocument: jest.fn().mockResolvedValue({ cuds: "support-code" }), createInvoice: jest.fn().mockResolvedValue({ success: true }), sendDocumentEmail: jest.fn().mockResolvedValue({ success: true }) };
   const issuerClient = { ...client, getInvoiceRadianStatus: jest.fn().mockResolvedValue({ accepted: false, eventCodes: [] }), getIssuerTaxConfiguration: jest.fn().mockResolvedValue({ identificationNumber: '1012345678', typeRegimeId: 2, ciiu: '4923' }) };
   const catalog = {
     getIvaTaxId: () => 1,
@@ -1236,4 +1236,55 @@ it('rechaza un correo alternativo inválido antes de emitir', async () => {
   const s = setup();
   await expect(s.service.createAndSendInvoice({ ...s.request, recipientEmail: 'inválido' }, 'company-1')).rejects.toThrow('correo de envío');
   expect(s.client.createInvoice).not.toHaveBeenCalled();
+});
+
+describe('recuperación automática de una factura de admin con respuesta perdida', () => {
+  const draftId = '11111111-1111-4111-8111-111111111111';
+  it('registra y confirma la emisión existente sin un segundo POST de factura', async () => {
+    const { service, client, request, companies, history, draftNumbering } = setup();
+    companies.findById.mockResolvedValue({ nextPymeToken: 'company-token', nit: '900123456' } as never);
+    client.createInvoice.mockRejectedValueOnce(new BadGatewayException('Respuesta perdida'));
+    client.recoverAcceptedInvoiceByNumber.mockResolvedValue({ success: true, cufe: 'a'.repeat(96), number: 1, prefix: 'FVJ' } as never);
+    history.record.mockResolvedValue('recovered-history' as never);
+    const result = await service.createAndSendInvoice({ ...request, draftId }, 'company-1');
+    expect(result).toMatchObject({ success: true, invoice: { historyId: 'recovered-history', cufe: 'a'.repeat(96) } });
+    expect(client.createInvoice).toHaveBeenCalledTimes(1);
+    expect(client.recoverAcceptedInvoiceByNumber).toHaveBeenCalledWith(expect.objectContaining({ prefix: 'FVJ', number: 1, issuerNit: '900123456', customerIdentification: request.customerIdentification }), 'company-token');
+    expect(history.record).toHaveBeenCalledTimes(1);
+    expect(draftNumbering.complete).toHaveBeenCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, draftId, 'recovered-history');
+    expect(draftNumbering.fail).not.toHaveBeenCalled();
+  });
+  it('mantiene la reserva incierta si el proveedor todavía no confirma la emisión', async () => {
+    const { service, client, request, history, draftNumbering } = setup();
+    client.createInvoice.mockRejectedValueOnce(new BadGatewayException('Respuesta perdida'));
+    await expect(service.createAndSendInvoice({ ...request, draftId }, 'company-1')).rejects.toThrow('Respuesta perdida');
+    expect(client.createInvoice).toHaveBeenCalledTimes(1);
+    expect(client.recoverAcceptedInvoiceByNumber).toHaveBeenCalledTimes(1);
+    expect(history.record).not.toHaveBeenCalled();
+    expect(draftNumbering.fail).toHaveBeenCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, draftId, true);
+  });
+  it('permite corregir un rechazo definitivo sin consultar ni registrar una emisión', async () => {
+    const { service, client, request, history, draftNumbering } = setup();
+    client.createInvoice.mockRejectedValueOnce(new JarvisDocumentRejectionException('Datos rechazados'));
+    await expect(service.createAndSendInvoice({ ...request, draftId }, 'company-1')).rejects.toThrow('Datos rechazados');
+    expect(client.recoverAcceptedInvoiceByNumber).not.toHaveBeenCalled();
+    expect(history.record).not.toHaveBeenCalled();
+    expect(draftNumbering.fail).toHaveBeenCalledWith('company-1', JarvisResolutionKind.ELECTRONIC_INVOICE, draftId, false);
+  });
+});
+
+it('no vuelve a imprimir la respuesta completa de venta al registrar el resultado de emisión', async () => {
+  const { service, client, request } = setup();
+  const response = { success: true, message: 'Factura autorizada', send_email_success: false, send_email_date_time: null,
+    ResponseDian: { IsValid: true, StatusCode: '00', XmlBytesBase64: 'DIAN_XML_PRIVATE' }, xml: 'INVOICE_XML_PRIVATE' };
+  client.createInvoice.mockResolvedValue(response as never);
+  const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+  try {
+    await expect(service.createAndSendInvoice(request, 'company-1')).resolves.toMatchObject({ success: true });
+    const responses = log.mock.calls.filter(call => String(call[0]).includes('Respuesta NextPyme'));
+    expect(responses).toHaveLength(1);
+    expect(String(responses[0][0])).toContain('"StatusCode":"00"');
+    expect(String(responses[0][0])).toContain('"send_email_success":false');
+    expect(String(responses[0][0])).not.toContain('_PRIVATE');
+  } finally { log.mockRestore(); }
 });

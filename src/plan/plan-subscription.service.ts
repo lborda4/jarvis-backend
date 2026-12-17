@@ -25,6 +25,7 @@ import { jarvisConsumptionStart, jarvisDocumentLimit, jarvisManualDocumentsUsed,
 import { assignJarvisCertificateTerm, type JarvisCertificateTerm } from './jarvis-certificate-term';
 import { isSiigoTokenPlan } from './siigo-token-plan';
 import { subscriptionAccess } from './subscription-access';
+import { sessionBillingStatus, type SessionBillingStatus } from './session-billing-status';
 
 export type DocumentQuotaNoticeCode = 'LOW' | 'EXHAUSTED';
 
@@ -109,6 +110,15 @@ export class PlanSubscriptionService {
       await this.integrationsRepository.save(integration);
       return this.buildSnapshot(integration);
     });
+  }
+
+  /** Login/bootstrap snapshot: stored certificates, selected resolutions and existing quota counters. No provider requests. */
+  async getSessionBillingStatus(companyId: string): Promise<SessionBillingStatus> {
+    const integrations = await this.integrationsRepository.findAllByCompanyId(companyId);
+    const rows = await Promise.all(integrations
+      .filter(item => item.companyId === companyId && item.active && [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(item.provider))
+      .map(async integration => ({ integration, subscription: await this.buildSnapshot(integration) })));
+    return sessionBillingStatus(companyId, rows);
   }
 
   async getSubscription(
