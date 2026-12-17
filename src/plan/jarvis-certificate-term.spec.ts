@@ -46,7 +46,8 @@ it('logs certificate failure status and stage without tokens, response bodies or
     for (const [status, reason] of [[401, 'http-error'], [404, 'http-error'], [200, 'invalid-certificate']] as const) {
       http.get.mockReturnValueOnce(of({ status, data: { success: true, certificates: [], password: 'p12-secret' } }));
       await expect(client.getCertificateTerm('902086460', 'private-token')).rejects.toThrow();
-      expect(log).toHaveBeenLastCalledWith('[certificate] nit=902086460 status=' + status + ' reason=' + reason);
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining('[certificate] nit=902086460 status=' + status + ' reason=' + reason));
+      if (reason === 'invalid-certificate') expect(log).toHaveBeenLastCalledWith(expect.stringContaining('detail='));
     }
     http.get.mockReturnValueOnce(throwError(() => new Error('private-network-response')));
     await expect(client.getCertificateTerm('902086460', 'private-token')).rejects.toThrow();
