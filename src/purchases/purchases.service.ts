@@ -141,7 +141,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
     if (importId && !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(importId)) throw new BadRequestException('Selecciona una importación válida.');
     const group = query.group || 'ALL';
     if (!['ALL', 'EMITIDO', 'RECIBIDO'].includes(group)) throw new BadRequestException('Selecciona emitidos, recibidos o ambos.');
-    const filter = `company_id=$1 AND ($2='' OR invoice_number ILIKE '%'||$2||'%' OR supplier_name ILIKE '%'||$2||'%' OR supplier_nit ILIKE '%'||$2||'%') AND ($3::date IS NULL OR issue_date >= $3::date) AND ($4::date IS NULL OR issue_date <= $4::date) AND ($5='ALL' OR COALESCE(detail->>'downloadGroup','') NOT IN ('EMITIDO','RECIBIDO') OR detail->>'downloadGroup'=$5) AND ($6::uuid IS NULL OR EXISTS (
+    const filter = `company_id=$1 AND ($2='' OR invoice_number ILIKE '%'||$2||'%' OR supplier_name ILIKE '%'||$2||'%' OR supplier_nit ILIKE '%'||$2||'%' OR cufe ILIKE '%'||$2||'%') AND ($3::date IS NULL OR issue_date >= $3::date) AND ($4::date IS NULL OR issue_date <= $4::date) AND ($5='ALL' OR COALESCE(detail->>'downloadGroup','') NOT IN ('EMITIDO','RECIBIDO') OR detail->>'downloadGroup'=$5) AND ($6::uuid IS NULL OR EXISTS (
       SELECT 1 FROM purchase_download_jobs batch CROSS JOIN LATERAL jsonb_array_elements(batch.rows) AS entry(value)
       WHERE batch.id=$6::uuid AND batch.company_id=purchase_download_documents.company_id
       AND (entry.value->>'documentId'=purchase_download_documents.id::text OR entry.value->>'cufe'=purchase_download_documents.cufe)))`;

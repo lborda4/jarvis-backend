@@ -293,3 +293,18 @@ it('stores only the uploaded workbook basename and selected rows in the import h
   expect(saved![1][3]).toBe('compras.xlsx');
   expect(JSON.parse(saved![1][2])).toEqual([rows[1]]);
 });
+
+
+it.each(['a'.repeat(96), 'aBcDeF123'])('searches full and partial CUFE case-insensitively in the listing, count and download selection (%s)', async search => {
+  const db = { query: jest.fn().mockResolvedValueOnce([{ id: 'document' }]).mockResolvedValueOnce([{ total: 1 }]).mockResolvedValueOnce([{ id: 'document' }]) };
+  const service = new PurchasesService(db as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  const importId = 'c1ac209b-d018-4a11-b1d9-f29ad6f07b16';
+  expect(await service.ids('company', { search, importId })).toEqual({ ids: ['document'] });
+  expect(await service.list('company', { search, importId })).toMatchObject({ total: 1, items: [{ id: 'document' }] });
+  for (const [sql, args] of db.query.mock.calls) {
+    expect(sql).toContain("OR cufe ILIKE '%'||$2||'%'");
+    expect(sql).toContain('company_id=$1 AND');
+    expect(args.slice(0, 6)).toEqual(['company', search, null, null, 'ALL', importId]);
+  }
+});
