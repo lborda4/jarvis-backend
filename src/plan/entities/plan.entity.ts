@@ -14,7 +14,9 @@ import type { PlanCommercialTerms } from '../plan-commercial-terms';
 @Entity('plans')
 export class Plan {
   @Column({ name: 'commission_class', type: 'varchar', length: 10, nullable: true })
-  commissionClass: 'BASIC' | 'PLUS' | 'PRO' | null;
+  commissionClass: 'BASIC' | 'PLUS' | 'PRO' | 'CUSTOM' | null;
+  @Column({ name: 'commission_percentage', type: 'numeric', precision: 5, scale: 2, nullable: true })
+  commissionPercentage: string | null;
   @Column({ name: 'sale_price_cop', type: 'numeric', precision: 14, scale: 2, nullable: true })
   salePriceCop: string | null;
   @PrimaryGeneratedColumn('uuid')

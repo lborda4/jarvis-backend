@@ -29,7 +29,8 @@ export class AdminCompanyResponsibleDto {
 }
 
 export class AdminPlanDto {
-  commissionClass?: 'BASIC' | 'PLUS' | 'PRO' | null;
+  commissionClass?: 'BASIC' | 'PLUS' | 'PRO' | 'CUSTOM' | null;
+  commissionPercentage?: number | null;
   salePriceCop?: number | null;
   @ApiPropertyOptional({ nullable: true, description: 'Precio en COP, periodicidad y alcance del plan. No incluye recargas.' })
   commercialTerms: PlanCommercialTerms | null;

@@ -61,3 +61,14 @@ describe('Admin plan editing', () => {
     expect(save).not.toHaveBeenCalled();
   });
 });
+
+it('guarda y devuelve una comisión personalizada; permite volver a una clase estándar', async () => {
+  const { service } = setup();
+  expect((await service.updatePlan(id, { name: 'Plan', documentLimit: 50, commissionClass: 'CUSTOM', commissionPercentage: 12.5 })).plan).toMatchObject({ commissionClass: 'CUSTOM', commissionPercentage: 12.5 });
+  expect((await service.updatePlan(id, { name: 'Plan', documentLimit: 50, commissionClass: 'PLUS' })).plan).toMatchObject({ commissionClass: 'PLUS', commissionPercentage: null });
+});
+it.each([undefined, -1, 100.1, 1.234])('no guarda una comisión personalizada inválida %s', async percentage => {
+  const { service, save } = setup();
+  await expect(service.updatePlan(id, { name: 'Plan', documentLimit: 50, commissionClass: 'CUSTOM', commissionPercentage: percentage })).rejects.toThrow();
+  expect(save).not.toHaveBeenCalled();
+});

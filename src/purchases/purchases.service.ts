@@ -71,7 +71,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
       c.next_pyme_token,c.nit,c.is_demo,(SELECT count(*)::int FROM purchase_download_documents d WHERE d.company_id=a.company_id AND d.created_at>=a.period_start) used
       FROM purchase_download_accounts a JOIN plans p ON p.id=a.plan_id JOIN companies c ON c.id=a.company_id
       JOIN integrations i ON i.company_id=a.company_id AND i.provider='SIIGO' AND i.plan_id=a.plan_id AND i.active=true
-      WHERE a.company_id=$1 AND a.active=true AND p.active=true AND p.provider='SIIGO' AND p.code='PURCHASE_DOWNLOADS'`, [companyId]);
+      WHERE a.company_id=$1 AND a.active=true AND p.active=true AND p.provider='SIIGO' AND (p.code='PURCHASE_DOWNLOADS' OR strpos(p.code,'PURCHASE_DOWNLOADS_')=1)`, [companyId]);
     if (!row) throw new ForbiddenException('La empresa no tiene habilitado el plan Tu token.');
     if (write && row.is_demo) throw new ForbiddenException('La consulta real de compras no está disponible en la empresa de prueba.');
     row.expired = Boolean((row.expires_at && new Date(row.expires_at) <= new Date()) || ['SUSPENDED', 'CANCELLED'].includes(row.subscription_status));

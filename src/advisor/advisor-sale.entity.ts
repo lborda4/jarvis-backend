@@ -9,7 +9,7 @@ export interface AdvisorRenewalRequest {
   planId: string;
   plans?: { provider: string; planId: string; previousPlanId: string }[];
 }
-export type CommissionClass = 'BASIC' | 'PLUS' | 'PRO';
+export type CommissionClass = 'BASIC' | 'PLUS' | 'PRO' | 'CUSTOM';
 @Entity('advisor_sales')
 export class AdvisorSale {
   @PrimaryGeneratedColumn('uuid') id: string;

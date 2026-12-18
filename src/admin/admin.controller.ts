@@ -1,10 +1,11 @@
-import { UpdateAdminPlanRequestDto } from './dto/admin-plan.dto';
+import { CreateAdminPlanRequestDto, UpdateAdminPlanRequestDto } from './dto/admin-plan.dto';
 import { AdminAssignPackageDto } from './dto/admin-package.dto';
 import { UpdateCompanySoftwareRequestDto } from './dto/admin-company.dto';
 import { UpdateCompanyJarvisModulesDto } from './dto/admin-company.dto';
 import { UpdateCompanyTrackingDto } from './dto/admin-company.dto';
 import { SaveAdminBoldCredentialsDto } from './dto/admin-bold-credentials.dto';
 import {
+  Delete,
   Put,
   Body,
   Controller,
@@ -125,6 +126,14 @@ export class AdminController {
   updateTracking(@Param('companyId') companyId: string, @Body() request: UpdateCompanyTrackingDto, @CurrentUser() user: AuthenticatedUser) {
     return this.adminService.updateCompanyTracking(companyId, request, user.userId);
   }
+
+  @Post('plans')
+  @ApiOperation({ summary: 'Crear un plan de Jarvis, Siigo o Tu token' })
+  createPlan(@Body() request: CreateAdminPlanRequestDto) { return this.adminService.createPlan(request); }
+
+  @Delete('plans/:planId')
+  @ApiOperation({ summary: 'Eliminar del catálogo un plan sin clientes ni pagos en curso' })
+  deletePlan(@Param('planId') planId: string) { return this.adminService.deletePlan(planId); }
 
   @Patch('plans/:planId')
   @ApiOperation({ summary: 'Editar nombre y cupo de un plan existente' })

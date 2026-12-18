@@ -63,3 +63,11 @@ describe('Tu token como plan SIIGO', () => {
     expect(next.handle).not.toHaveBeenCalled();
   });
 });
+
+it('asigna un nuevo plan personalizado de Tu token y crea su cuenta de descargas', async () => {
+  const custom = { ...token, code: 'PURCHASE_DOWNLOADS_CUSTOM_123' };
+  const f = fixture(accounting, custom);
+  await f.service.assignPlan({ integration: f.integration, planId: custom.id });
+  expect(f.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO purchase_download_accounts'), ['company', custom.id]);
+  expect(f.save).toHaveBeenCalledWith(expect.objectContaining({ plan: custom, includedDocumentTypes: ['PURCHASE_INVOICE'] }));
+});

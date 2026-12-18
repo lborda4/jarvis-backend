@@ -6,7 +6,7 @@ import { TOP_UP_CLASSES } from '../advisor/commission-catalog';
 import { JARVIS_DOCUMENT_PRICES, JARVIS_PAYROLL_PRICES } from './jarvis-portfolio-prices';
 
 export interface JarvisTopUp {
-  commissionClass?: CommissionClass;
+  commissionClass?: Exclude<CommissionClass, 'CUSTOM'>;
   code: string;
   name: string;
   kind: 'DOCUMENTS' | 'PAYROLL_EMPLOYEES';

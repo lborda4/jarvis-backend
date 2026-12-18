@@ -7,14 +7,15 @@ import type { JarvisTopUp } from '../plan/jarvis-top-ups';
 import { AdvisorSale, type AdvisorRenewalRequest, type CommissionClass } from './advisor-sale.entity';
 import { TOP_UP_COMMISSION_BASIS, TOP_UP_CLASSES } from './commission-catalog';
 
-export const COMMISSION_RATES: Record<CommissionClass, number> = { BASIC: 10, PLUS: 15, PRO: 20 };
-export const RENEWAL_COMMISSION_RATES: Record<CommissionClass, number> = { BASIC: 5, PLUS: 7.5, PRO: 10 };
+export const COMMISSION_RATES: Record<Exclude<CommissionClass, 'CUSTOM'>, number> = { BASIC: 10, PLUS: 15, PRO: 20 };
+export const RENEWAL_COMMISSION_RATES: Record<Exclude<CommissionClass, 'CUSTOM'>, number> = { BASIC: 5, PLUS: 7.5, PRO: 10 };
 export function planSaleTerms(plan: Plan) {
   const priceCop = plan.commercialTerms?.priceCop ?? (plan.salePriceCop == null ? null : Number(plan.salePriceCop));
   const commissionClass = plan.commissionClass;
-  if (!commissionClass || !COMMISSION_RATES[commissionClass] || priceCop === null || !Number.isFinite(priceCop) || priceCop < 0 || priceCop > 999999999999.99)
+  const rate = commissionClass === 'CUSTOM' ? (plan.commissionPercentage == null ? NaN : Number(plan.commissionPercentage)) : commissionClass ? COMMISSION_RATES[commissionClass] : NaN;
+  if (!commissionClass || !Number.isFinite(rate) || rate < 0 || rate > 100 || priceCop === null || !Number.isFinite(priceCop) || priceCop < 0 || priceCop > 999999999999.99)
     throw new BadRequestException(`Configura el precio y la clase de comisión del plan «${plan.name}» en administración.`);
-  return { priceCop, commissionClass, commissionRate: COMMISSION_RATES[commissionClass] };
+  return { priceCop, commissionClass, commissionRate: rate };
 }
 export function commissionCop(price: number, rate: number): string {
   // Integer cents, rounded to the nearest cent once per sale.
@@ -27,10 +28,10 @@ export function advisorSaleItems(plan: Plan, topUpSelection: JarvisTopUp[] = [],
   const topUps = topUpSelection.map(item => {
     const commissionClass = TOP_UP_CLASSES[item.code] ?? item.commissionClass ?? (TOP_UP_COMMISSION_BASIS === 'PLAN' ? terms?.commissionClass : null);
     if (!commissionClass) throw new BadRequestException('Falta confirmar la clase de comisión de las recargas del portafolio.');
-    return { ...item, commissionClass, commissionRate: COMMISSION_RATES[commissionClass], commissionStage: 'INITIAL' as const };
+    return { ...item, commissionClass, commissionRate: commissionClass === 'CUSTOM' ? terms!.commissionRate : COMMISSION_RATES[commissionClass], commissionStage: 'INITIAL' as const };
   });
   return [
-    ...(includePlan && terms ? [{ code: plan.code, name: plan.name, ...terms, commissionRate: (renewal ? RENEWAL_COMMISSION_RATES : COMMISSION_RATES)[terms.commissionClass], commissionStage: renewal ? 'RENEWAL' as const : 'INITIAL' as const, kind: 'PLAN' as const }] : []),
+    ...(includePlan && terms ? [{ code: plan.code, name: plan.name, ...terms, commissionRate: terms.commissionClass === 'CUSTOM' ? terms.commissionRate : (renewal ? RENEWAL_COMMISSION_RATES : COMMISSION_RATES)[terms.commissionClass], commissionStage: renewal ? 'RENEWAL' as const : 'INITIAL' as const, kind: 'PLAN' as const }] : []),
     ...topUps.map(item => ({ ...item, kind: 'TOP_UP' as const })),
   ];
 }

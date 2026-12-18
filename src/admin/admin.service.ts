@@ -1,3 +1,4 @@
+import { planCommissionValues } from '../plan/plan-commission';
 import { createHash } from 'node:crypto';
 import { assignWelcomeEmail } from './company-welcome-email';
 import { changeCompanyAdvisor } from '../auth/helpers/company-advisor-assignment';
@@ -11,7 +12,8 @@ import { Advisor } from '../auth/entities/advisor.entity';
 import { applyJarvisTopUp, type ApplyJarvisTopUpRequest } from './apply-jarvis-top-up';
 import { jarvisSubscriptionPeriod, startJarvisDocumentCycle } from '../plan/jarvis-subscription';
 import { assignJarvisCertificateTerm, type JarvisCertificateTerm } from '../plan/jarvis-certificate-term';
-import { UpdateAdminPlanRequestDto } from './dto/admin-plan.dto';
+import { CreateAdminPlanRequestDto, UpdateAdminPlanRequestDto } from './dto/admin-plan.dto';
+import { createAdminPlanValues } from './admin-plan-creation';
 import { ReadCache } from '../common/helpers/read-cache';
 import { billingMonthsFromCycle, companyTrackingDueDate, normalizeCompanyTracking, trackingToday } from './company-tracking';
 import { UpdateCompanySoftwareRequestDto } from './dto/admin-company.dto';
@@ -305,6 +307,44 @@ export class AdminService {
     return this.nextPymeApiClient.getCertificateTerm(nit, token);
   }
 
+  async createPlan(request: CreateAdminPlanRequestDto): Promise<{ plan: AdminPlanDto }> {
+    const values = createAdminPlanValues(request);
+    const repository = this.dataSource.getRepository(Plan);
+    try {
+      const saved = await repository.save(repository.create(values));
+      this.catalogCache.invalidate('plans');
+      return { plan: this.mapPlan(saved) };
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === '23505') throw new ConflictException('No se pudo generar un código único para el plan. Intenta nuevamente.');
+      throw error;
+    }
+  }
+
+  async deletePlan(planId: string): Promise<{ deleted: true }> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(planId)) throw new BadRequestException('Identificador de plan inválido.');
+    await this.dataSource.transaction(async manager => {
+      const repository = manager.getRepository(Plan);
+      const plan = await repository.findOne({ where: { id: planId }, lock: { mode: 'pessimistic_write' } });
+      if (!plan) throw new NotFoundException('Plan no encontrado.');
+      if (plan.provider !== IntegrationProvider.SIIGO && plan.provider !== IntegrationProvider.JARVIS) throw new BadRequestException('Solo se pueden eliminar planes de Siigo y Jarvis.');
+      if (!plan.active) return;
+      const linked = await manager.query('SELECT 1 FROM integrations WHERE plan_id = $1 LIMIT 1', [planId]);
+      if (linked.length) throw new ConflictException('Este plan tiene clientes vinculados. Cambia el plan de esos clientes antes de eliminarlo.');
+      const pending = await manager.query(`SELECT 1 FROM billing_orders
+        WHERE status IN ('AWAITING_PAYMENT','PAYMENT_REPORTED','PAID_PENDING_APPROVAL','ACTIVATING')
+          AND (items @> $1::jsonb OR snapshot->'integrations' @> $1::jsonb)
+        UNION ALL SELECT 1 FROM advisor_sales WHERE paid_at IS NULL AND commission_cancelled_at IS NULL
+          AND (renewal_request->>'planId' = $2 OR renewal_request->'plans' @> $1::jsonb)
+        LIMIT 1`, [JSON.stringify([{ planId }]), planId]);
+      if (pending.length) throw new ConflictException('Este plan tiene pagos o renovaciones en curso. Resuélvelos antes de eliminarlo.');
+      // Remove from the catalog while retaining sales, commissions and historical references.
+      plan.active = false;
+      await repository.save(plan);
+    });
+    this.catalogCache.invalidate('plans');
+    return { deleted: true };
+  }
+
   async updatePlan(planId: string, request: UpdateAdminPlanRequestDto): Promise<{ plan: AdminPlanDto }> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(planId)) {
       throw new BadRequestException('Identificador de plan invalido.');
@@ -324,9 +364,10 @@ export class AdminService {
     // El proveedor y el codigo se conservan para no mover suscripciones entre integraciones.
     plan.name = request.name.trim();
     plan.documentLimit = limit;
-    if (request.commissionClass !== undefined) {
-      if (request.commissionClass !== null && !['BASIC', 'PLUS', 'PRO'].includes(request.commissionClass)) throw new BadRequestException('Selecciona clase básica, plus o pro.');
-      plan.commissionClass = request.commissionClass;
+    if (request.commissionClass !== undefined || request.commissionPercentage !== undefined) {
+      const tier = request.commissionClass === undefined ? plan.commissionClass : request.commissionClass;
+      const percentage = request.commissionPercentage === undefined && tier === 'CUSTOM' && plan.commissionClass === 'CUSTOM' && plan.commissionPercentage != null ? Number(plan.commissionPercentage) : request.commissionPercentage;
+      Object.assign(plan, planCommissionValues(tier, percentage));
     }
     if (request.salePriceCop !== undefined) {
       if (request.salePriceCop !== null && (typeof request.salePriceCop !== 'number' || !Number.isFinite(request.salePriceCop) || request.salePriceCop < 0 || request.salePriceCop > 999999999999.99 || Math.abs(Math.round(request.salePriceCop * 100) / 100 - request.salePriceCop) > 0.0000001)) throw new BadRequestException('Indica un precio válido en COP.');
@@ -1359,6 +1400,7 @@ export class AdminService {
   private mapPlan(plan: Plan): AdminPlanDto {
     return {
       commissionClass: plan.commissionClass ?? null,
+      commissionPercentage: plan.commissionPercentage == null ? null : Number(plan.commissionPercentage),
       salePriceCop: plan.commercialTerms?.priceCop ?? (plan.salePriceCop == null ? null : Number(plan.salePriceCop)),
       id: plan.id,
       name: plan.name,
