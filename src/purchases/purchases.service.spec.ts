@@ -162,3 +162,27 @@ it('enriches previous imports from saved XML without calling NextPyme or returni
   expect(nextpyme.getInvoiceXmlByCufe).not.toHaveBeenCalled();
   expect(db.query).toHaveBeenCalledTimes(1);
 });
+
+it('resolves every filtered ID in one scoped query without loading details or XML', async () => {
+  const ids = Array.from({ length: 249 }, (_, index) => ({ id: String(index) }));
+  const db = { query: jest.fn().mockResolvedValue(ids) };
+  const service = new PurchasesService(db as never, {} as never);
+  const account = jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  expect(await service.ids('company', { search: 'Proveedor', from: '2026-12-01', to: '2026-12-31' })).toEqual({ ids: ids.map(row => row.id) });
+  expect(account).toHaveBeenCalledWith('company');
+  expect(db.query).toHaveBeenCalledTimes(1);
+  const [sql, args] = db.query.mock.calls[0];
+  expect(sql).toContain('SELECT id FROM purchase_download_documents WHERE company_id=$1');
+  expect(sql).not.toMatch(/LIMIT|OFFSET|xml|detail/i);
+  expect(args).toEqual(['company', 'Proveedor', '2026-12-01', '2026-12-31']);
+  await expect(service.ids('company', { from: 'invalid-date' })).rejects.toThrow(BadRequestException);
+  expect(db.query).toHaveBeenCalledTimes(1);
+});
+
+it('shares literal search escaping between listing and all IDs', async () => {
+  const db = { query: jest.fn().mockResolvedValue([]) };
+  const service = new PurchasesService(db as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  await service.ids('company', { search: '100%_x' });
+  expect(db.query.mock.calls[0][1][1]).toBe('100\\%\\_x');
+});

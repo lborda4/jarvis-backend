@@ -13,6 +13,8 @@ export class PurchasesController {
   list(@CurrentUser() user: AuthenticatedUser, @Query() query: { search?: string; from?: string; to?: string; page?: string }) { return this.service.list(getAuthenticatedCompanyId(user), query); }
   @Get('jobs') @Header('Cache-Control','no-store')
   jobs(@CurrentUser() user: AuthenticatedUser) { return this.service.jobs(getAuthenticatedCompanyId(user)); }
+  @Get('ids') @Header('Cache-Control','no-store')
+  ids(@CurrentUser() user: AuthenticatedUser, @Query() query: { search?: string; from?: string; to?: string }) { return this.service.ids(getAuthenticatedCompanyId(user), query); }
   @Get(':id') @Header('Cache-Control','no-store')
   document(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Query('includeXml') includeXml?: string) { return this.service.document(getAuthenticatedCompanyId(user), id, includeXml !== 'false'); }
   @Post('preview') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))

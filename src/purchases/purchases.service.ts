@@ -112,12 +112,22 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
     if (jobs.some(job => job.status === 'PENDING' || job.status === 'RUNNING')) this.wakeWorker();
     return jobs;
   }
-  async list(companyId: string, query: { search?: string; from?: string; to?: string; page?: string }) {
-    await this.account(companyId);
+  private purchaseFilters(companyId: string, query: { search?: string; from?: string; to?: string }) {
     const search = String(query.search ?? '').trim().slice(0, 200).replace(/[\\%_]/g, '\\$&');
     for (const date of [query.from, query.to]) if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)))) throw new BadRequestException('Revisa las fechas del filtro.');
     const filter = `company_id=$1 AND ($2='' OR invoice_number ILIKE '%'||$2||'%' OR supplier_name ILIKE '%'||$2||'%' OR supplier_nit ILIKE '%'||$2||'%') AND ($3::date IS NULL OR issue_date >= $3::date) AND ($4::date IS NULL OR issue_date <= $4::date)`;
     const args = [companyId, search, query.from || null, query.to || null];
+    return { filter, args };
+  }
+  async ids(companyId: string, query: { search?: string; from?: string; to?: string }) {
+    await this.account(companyId);
+    const { filter, args } = this.purchaseFilters(companyId, query);
+    const rows = await this.db.query(`SELECT id FROM purchase_download_documents WHERE ${filter} ORDER BY issue_date DESC NULLS LAST,id`, args);
+    return { ids: rows.map((row: { id: string }) => row.id) };
+  }
+  async list(companyId: string, query: { search?: string; from?: string; to?: string; page?: string }) {
+    await this.account(companyId);
+    const { filter, args } = this.purchaseFilters(companyId, query);
     const [count] = await this.db.query(`SELECT count(*)::int total FROM purchase_download_documents WHERE ${filter}`, args);
     const page = Math.min(Math.max(1, Number.parseInt(query.page ?? '1') || 1), Math.max(1, Math.ceil(count.total / 20)));
     const items = await this.db.query(`SELECT id,cufe,invoice_number,supplier_name,supplier_nit,issue_date,total,detail->>'currency' AS currency FROM purchase_download_documents WHERE ${filter} ORDER BY issue_date DESC NULLS LAST,id LIMIT 20 OFFSET $5`, [...args, (page - 1) * 20]);
