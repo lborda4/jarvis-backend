@@ -1254,6 +1254,29 @@ export class NextPymeApiClient {
     }
   }
 
+  /** Exactly one HTTP attempt: the durable purchase queue owns retries and pacing. */
+  async getPurchaseInvoiceDataByCufe(cufe: string, companyToken: string): Promise<NextPymeInvoiceQueryResult> {
+    const token = this.requireToken(companyToken);
+    try {
+      const response = await firstValueFrom(this.httpService.request<unknown>({
+        method: 'GET', url: this.getInvoiceQueryUrl(), data: { qr_cufe: cufe.trim() },
+        headers: this.buildAuthHeaders(token), timeout: 20000,
+        maxContentLength: 10 * 1024 * 1024, maxRedirects: 0, validateStatus: () => true,
+      }));
+      this.logger.log(`[return-invoice-data] cufe=${cufe.trim()} status=${response.status}`);
+      if (response.status < 200 || response.status >= 300) {
+        throw new NextPymeXmlDownloadError(`NextPyme no permitió consultar la factura (HTTP ${response.status}).`, response.status, nextpymeRetryAfterMs(response.headers?.['retry-after']));
+      }
+      const payload = response.data as { success?: boolean } | null;
+      const parsed = payload?.success === false ? null : this.parseInvoiceQueryResponse(response.data);
+      if (!parsed) throw new NextPymeXmlDownloadError('NextPyme no devolvió los datos de la factura solicitada.');
+      return parsed;
+    } catch (error) {
+      if (error instanceof NextPymeXmlDownloadError) throw error;
+      throw new NextPymeXmlDownloadError('No se pudieron consultar los datos de la factura en NextPyme.');
+    }
+  }
+
   /** XML downloads must authenticate with the owning company's stored token. */
   async getInvoiceXmlByCufe(
     cufe: string,

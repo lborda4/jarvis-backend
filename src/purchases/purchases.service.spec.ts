@@ -1,3 +1,4 @@
+import { DOWNLOAD_JSON } from '../electronic-document/mappers/nextpyme-json-download.fixture';
 import { DOWNLOAD_XML } from '../electronic-document/mappers/invoice-xml-download.fixture';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PurchasesService, purchaseNit, validatePurchaseOwnership } from './purchases.service';
@@ -222,7 +223,7 @@ it('keeps the source direction when reusing an existing CUFE without calling Nex
   expect(nextpyme.getInvoiceXmlByCufe).not.toHaveBeenCalled();
 });
 
-it.each([undefined, 'EMITIDO', 'RECIBIDO'])('stores new XML with optional source group %s without requiring it for CUFE-only imports', async group => {
+it.each([undefined, 'EMITIDO', 'RECIBIDO'])('stores JSON without fetching XML with optional source group %s without requiring it for CUFE-only imports', async group => {
   const cufe = 'a'.repeat(96);
   const row = { rowIndex: 1, cufe, issuerName: '', errors: [], group };
   const query = jest.fn(async (sql: string, _args?: unknown[]) => {
@@ -232,7 +233,7 @@ it.each([undefined, 'EMITIDO', 'RECIBIDO'])('stores new XML with optional source
     return [];
   });
   const db = { query, transaction: jest.fn(async work => work({ query })) };
-  const nextpyme = { getInvoiceXmlByCufe: jest.fn().mockResolvedValue(DOWNLOAD_XML.replaceAll('cufe-123', cufe)) };
+  const nextpyme = { getPurchaseInvoiceDataByCufe: jest.fn().mockResolvedValue(structuredClone(DOWNLOAD_JSON)), getInvoiceXmlByCufe: jest.fn() };
   const service = new PurchasesService(db as never, nextpyme as never);
   jest.spyOn(service, 'account').mockResolvedValue({ nit: '900123456', next_pyme_token: 'test-only', document_limit: 100, used: 0 } as never);
   await service.tick();
@@ -240,7 +241,9 @@ it.each([undefined, 'EMITIDO', 'RECIBIDO'])('stores new XML with optional source
   const saved = query.mock.calls.find(([sql]) => sql.includes('INSERT INTO purchase_download_documents'));
   expect(saved).toBeDefined();
   expect(JSON.parse(saved![1]![9] as string).downloadGroup).toBe(group ?? null);
-  expect(nextpyme.getInvoiceXmlByCufe).toHaveBeenCalledTimes(1);
+  expect(nextpyme.getPurchaseInvoiceDataByCufe).toHaveBeenCalledWith(cufe, 'test-only');
+  expect(nextpyme.getInvoiceXmlByCufe).not.toHaveBeenCalled();
+  expect(saved![1]![8]).toBeNull();
 });
 
 it('lists import history with company scope, counts and page correction without returning every XML or job row', async () => {

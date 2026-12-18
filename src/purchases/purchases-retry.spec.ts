@@ -1,12 +1,13 @@
 import { ForbiddenException } from '@nestjs/common';
-import { DOWNLOAD_XML } from '../electronic-document/mappers/invoice-xml-download.fixture';
+import { DOWNLOAD_JSON } from '../electronic-document/mappers/nextpyme-json-download.fixture';
+import type { NextPymeInvoiceQueryResult } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { NextPymeXmlDownloadError } from '../integration/jarvis/nextpyme/nextpyme-xml-download.error';
 import { PurchasesService } from './purchases.service';
 
 const cufes = ['a', 'b', 'c'].map(letter => letter.repeat(96));
 const newRows = (values = cufes) => values.map((cufe, rowIndex) => ({ rowIndex: rowIndex + 1, cufe, issuerName: '', errors: [] }));
 
-function queue(rows: any[], fetch: (cufe: string) => Promise<string>) {
+function queue(rows: any[], fetch: (cufe: string) => Promise<NextPymeInvoiceQueryResult>) {
   const state = { rows, status: 'PENDING', nextRunAt: Date.now(), lease: '', nextRequestAt: Date.now(), requestLease: '', requestLeaseExpiresAt: 0, saves: 0, dates: [] as number[], calls: [] as string[] };
   const documents = new Map<string, string>();
   const query = jest.fn(async (sql: string, args: any[] = []): Promise<any[]> => {
@@ -44,12 +45,12 @@ function queue(rows: any[], fetch: (cufe: string) => Promise<string>) {
       state.rows = JSON.parse(args[2]); state.status = 'PENDING'; state.nextRunAt = Date.now() + args[3]; return [];
     }
     if (sql.includes("SET status='DONE'")) {
-      if (args[1] === state.lease) state.status = 'DONE'; return [];
+      if (args[1] === state.lease) { state.rows = JSON.parse(args[2]); state.status = 'DONE'; } return [];
     }
     return [];
   });
   const db = { query, transaction: async (work: any) => work({ query }) };
-  const api = { getInvoiceXmlByCufe: jest.fn(async (cufe: string) => {
+  const api = { getPurchaseInvoiceDataByCufe: jest.fn(async (cufe: string) => {
     state.dates.push(Date.now()); state.calls.push(cufe); return fetch(cufe);
   }) };
   const makeService = () => {
@@ -67,12 +68,12 @@ function queue(rows: any[], fetch: (cufe: string) => Promise<string>) {
   return { state, api, query, makeService, drain };
 }
 
-const xml = async (cufe: string) => DOWNLOAD_XML.replaceAll('cufe-123', cufe);
+const jsonData = async (_cufe: string) => structuredClone(DOWNLOAD_JSON);
 beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-12-18T12:00:00Z')); });
 afterEach(() => jest.useRealTimers());
 
 it('espacia las consultas y procesa todos los CUFEs del Excel', async () => {
-  const batch = queue(newRows(), xml);
+  const batch = queue(newRows(), jsonData);
   await batch.drain(batch.makeService());
   expect(batch.state.rows.every(row => row.status === 'IMPORTED')).toBe(true);
   expect(batch.state.saves).toBe(3);
@@ -84,7 +85,7 @@ it('continúa tras un 402 y vuelve a consultar ese CUFE al final de la cola', as
   let failed = false;
   const batch = queue(newRows(), async cufe => {
     if (!failed) { failed = true; throw new NextPymeXmlDownloadError('Ha alcanzado el limite de consultas de su plan', 402); }
-    return xml(cufe);
+    return jsonData(cufe);
   });
   await batch.drain(batch.makeService());
   expect(batch.state.calls).toEqual([...cufes, cufes[0]]);
@@ -96,7 +97,7 @@ it('reintenta los 402 por registro sin bloquear los éxitos del resto del archiv
   let attempts = 0;
   const batch = queue(newRows(), async cufe => {
     if (cufe === cufes[1] && attempts++ < 2) throw new NextPymeXmlDownloadError('Límite', 402);
-    return xml(cufe);
+    return jsonData(cufe);
   });
   await batch.drain(batch.makeService());
   expect(batch.state.calls).toEqual([...cufes, cufes[1], cufes[1]]);
@@ -104,43 +105,49 @@ it('reintenta los 402 por registro sin bloquear los éxitos del resto del archiv
   expect(batch.state.saves).toBe(3);
 });
 
-it('mantiene un 402 en espera sin afectar los éxitos y lo vuelve a consultar hasta recuperarlo', async () => {
-  let blocked = true;
+it('termina tras tres reintentos de un 402 y conserva los documentos exitosos', async () => {
   const batch = queue(newRows(), async cufe => {
-    if (blocked && cufe === cufes[0]) throw new NextPymeXmlDownloadError('Otro rechazo', 402);
-    return xml(cufe);
+    if (cufe === cufes[0]) throw new NextPymeXmlDownloadError('Otro rechazo', 402);
+    return jsonData(cufe);
   });
-  const service = batch.makeService();
-  while (batch.state.rows[0].attempts !== 5) {
-    jest.setSystemTime(Math.max(Date.now(), batch.state.nextRunAt));
-    await service.tick();
-  }
-  expect(batch.state.calls.slice(0, 3)).toEqual(cufes);
-  expect(batch.state.calls.filter(cufe => cufe === cufes[0])).toHaveLength(5);
-  expect(batch.state.rows[0].status).toBe('RETRY');
+  await batch.drain(batch.makeService());
+  expect(batch.state.calls).toEqual([...cufes, cufes[0], cufes[0], cufes[0]]);
+  expect(batch.state.rows[0]).toMatchObject({ status: 'ERROR', attempts: 4 });
+  expect(batch.state.rows[0].error).toContain('NextPyme HTTP 402');
+  expect(batch.state.rows[0].nextAttemptAt).toBeUndefined();
+  expect(batch.state.rows.slice(1).every(row => row.status === 'IMPORTED')).toBe(true);
   expect(batch.state.saves).toBe(2);
-  blocked = false;
-  await batch.drain(service);
-  expect(batch.state.saves).toBe(3);
-  expect(batch.state.rows[0]).toMatchObject({ status: 'IMPORTED', attempts: 6 });
+});
+
+it('permite recuperarse en el tercer y ultimo reintento', async () => {
+  let attempts = 0;
+  const batch = queue(newRows([cufes[0]]), async cufe => {
+    if (++attempts <= 3) throw new NextPymeXmlDownloadError('Temporal', 503);
+    return jsonData(cufe);
+  });
+  await batch.drain(batch.makeService());
+  expect(batch.api.getPurchaseInvoiceDataByCufe).toHaveBeenCalledTimes(4);
+  expect(batch.state.rows[0]).toMatchObject({ status: 'IMPORTED', attempts: 4 });
+  expect(batch.state.rows[0].nextAttemptAt).toBeUndefined();
+  expect(batch.state.saves).toBe(1);
 });
 
 it('espera a que termine la respuesta anterior antes de iniciar la siguiente', async () => {
   let started!: () => void;
-  let finish!: (value: string) => void;
+  let finish!: (value: NextPymeInvoiceQueryResult) => void;
   const entered = new Promise<void>(resolve => { started = resolve; });
-  const response = new Promise<string>(resolve => { finish = resolve; });
+  const response = new Promise<NextPymeInvoiceQueryResult>(resolve => { finish = resolve; });
   let first = true;
   const batch = queue(newRows(), async cufe => {
     if (first) { first = false; started(); return response; }
-    return xml(cufe);
+    return jsonData(cufe);
   });
   const service = batch.makeService();
   const tick = service.tick();
   await entered;
   jest.setSystemTime(Date.now() + 2000);
-  expect(batch.api.getInvoiceXmlByCufe).toHaveBeenCalledTimes(1);
-  finish(await xml(cufes[0]));
+  expect(batch.api.getPurchaseInvoiceDataByCufe).toHaveBeenCalledTimes(1);
+  finish(await jsonData(cufes[0]));
   await tick;
   await batch.drain(service);
   expect(batch.state.calls).toEqual(cufes);
@@ -151,7 +158,7 @@ it('reintenta al final de la primera pasada y no duplica documentos ya cargados'
   let failed = false;
   const batch = queue(newRows(), async cufe => {
     if (!failed) { failed = true; throw new NextPymeXmlDownloadError('Temporal', 503); }
-    return xml(cufe);
+    return jsonData(cufe);
   });
   await batch.drain(batch.makeService());
   expect(batch.state.calls).toEqual([...cufes, cufes[0]]);
@@ -165,7 +172,7 @@ it('respeta el 429 y Retry-After antes de enviar más consultas, incluidos otros
   let failed = false;
   const batch = queue(newRows(), async cufe => {
     if (!failed) { failed = true; throw new NextPymeXmlDownloadError('Límite', 429, 120000); }
-    return xml(cufe);
+    return jsonData(cufe);
   });
   await batch.drain(batch.makeService());
   expect(batch.state.dates[1] - batch.state.dates[0]).toBeGreaterThanOrEqual(120000);
@@ -177,7 +184,7 @@ it('recupera las esperas, intentos y documentos guardados tras reiniciar el work
   let failed = false;
   const batch = queue(newRows(), async cufe => {
     if (!failed) { failed = true; throw new NextPymeXmlDownloadError('Red'); }
-    return xml(cufe);
+    return jsonData(cufe);
   });
   const beforeRestart = batch.makeService();
   await beforeRestart.tick();
@@ -188,36 +195,45 @@ it('recupera las esperas, intentos y documentos guardados tras reiniciar el work
   expect(batch.state.saves).toBe(3);
 });
 
-it('conserva los fallos temporales después de cinco intentos con espera acotada y recuperación automática', async () => {
-  let failed = true;
-  const batch = queue(newRows([cufes[0]]), async cufe => {
-    if (failed) throw new NextPymeXmlDownloadError('Temporal', 500);
-    return xml(cufe);
+it('finaliza los errores temporales persistentes sin volver a programarlos', async () => {
+  const batch = queue(newRows([cufes[0]]), async () => {
+    throw new NextPymeXmlDownloadError('Temporal', 500);
   });
   const service = batch.makeService();
-  for (let attempt = 0; attempt < 5; attempt++) {
-    jest.setSystemTime(Math.max(Date.now(), batch.state.nextRunAt));
-    await service.tick();
-  }
-  expect(batch.api.getInvoiceXmlByCufe).toHaveBeenCalledTimes(5);
-  expect(batch.state.rows[0]).toMatchObject({ status: 'RETRY', attempts: 5 });
-  expect(batch.state.status).toBe('PENDING');
-  expect(batch.state.nextRunAt - Date.now()).toBe(300000);
-  failed = false;
   await batch.drain(service);
-  expect(batch.state.rows[0]).toMatchObject({ status: 'IMPORTED', attempts: 6 });
+  expect(batch.api.getPurchaseInvoiceDataByCufe).toHaveBeenCalledTimes(4);
+  expect(batch.state.rows[0]).toMatchObject({ status: 'ERROR', attempts: 4 });
+  expect(batch.state.rows[0].nextAttemptAt).toBeUndefined();
+  jest.setSystemTime(Date.now() + 3600000);
+  expect(await service.tick()).toBe(false);
+  expect(batch.api.getPurchaseInvoiceDataByCufe).toHaveBeenCalledTimes(4);
+});
+
+it.each([4, 25])('cierra reintentos persistidos con %i intentos sin consultar otra vez', async attempts => {
+  const imported = { ...newRows()[0], status: 'IMPORTED', documentId: 'saved', attempts: 1 };
+  const batch = queue([
+    imported,
+    { ...newRows()[1], status: 'RETRY', attempts, error: 'Pendiente', nextAttemptAt: new Date(Date.now() + 300000).toISOString() },
+  ], jsonData);
+  await batch.drain(batch.makeService());
+  expect(batch.api.getPurchaseInvoiceDataByCufe).not.toHaveBeenCalled();
+  expect(batch.state.rows[0]).toEqual(imported);
+  expect(batch.state.rows[1]).toMatchObject({ status: 'ERROR', attempts });
+  expect(batch.state.rows[1].error).toContain('3 reintentos');
+  expect(batch.state.rows[1].nextAttemptAt).toBeUndefined();
+  expect(batch.state.saves).toBe(0);
 });
 
 it('no repite rechazos de credenciales ni importa XML de otra empresa', async () => {
   const batch = queue(newRows([cufes[0]]), async () => { throw new NextPymeXmlDownloadError('Token inválido', 401); });
   await batch.drain(batch.makeService());
-  expect(batch.api.getInvoiceXmlByCufe).toHaveBeenCalledTimes(1);
+  expect(batch.api.getPurchaseInvoiceDataByCufe).toHaveBeenCalledTimes(1);
   expect(batch.state.rows[0].error).toContain('token de la empresa');
-  const foreign = queue(newRows([cufes[0]]), async cufe => (await xml(cufe)).replaceAll('900123456', '999999999'));
+  const foreign = queue(newRows([cufes[0]]), async cufe => ({ ...await jsonData(cufe), customer: { identification_number: '999999999' } }));
   await foreign.drain(foreign.makeService());
   expect(foreign.state.rows[0].status).toBe('ERROR');
   expect(foreign.state.saves).toBe(0);
-  expect(foreign.api.getInvoiceXmlByCufe).toHaveBeenCalledTimes(1);
+  expect(foreign.api.getPurchaseInvoiceDataByCufe).toHaveBeenCalledTimes(1);
 });
 
 it('permite reintentar solo las filas fallidas de una importación propia sin tocar los éxitos', async () => {

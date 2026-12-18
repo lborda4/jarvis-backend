@@ -1,3 +1,4 @@
+import { DOWNLOAD_JSON } from '../../../electronic-document/mappers/nextpyme-json-download.fixture';
 import { DOWNLOAD_XML } from '../../../electronic-document/mappers/invoice-xml-download.fixture';
 import { of, throwError } from 'rxjs';
 import { NextPymeApiClient } from './nextpyme-api.client';
@@ -1149,4 +1150,40 @@ it('limita el log de emisión a los campos seleccionados sin alterar la respuest
       ResponseDian: { IsValid: true, StatusCode: '00' } }, null, 2));
     expect(JSON.stringify(log.mock.calls)).not.toContain('_PRIVATE');
   } finally { log.mockRestore(); }
+});
+
+
+describe('NextPymeApiClient.getPurchaseInvoiceDataByCufe', () => {
+  it('matches the Postman GET request with a JSON body and the company token', async () => {
+    const { client, httpService } = buildClient();
+    httpService.request.mockReturnValue(of({ status: 200, data: { success: true, data: DOWNLOAD_JSON } }));
+    await expect(client.getPurchaseInvoiceDataByCufe(' cufe ', ' company-token ')).resolves.toEqual(DOWNLOAD_JSON);
+    expect(httpService.request).toHaveBeenCalledTimes(1);
+    expect(httpService.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET', url: 'https://nextpyme.example/return-invoice-data', data: { qr_cufe: 'cufe' },
+      headers: expect.objectContaining({ Authorization: 'Bearer company-token', 'Content-Type': 'application/json' }),
+      timeout: 20000,
+    }));
+  });
+  it.each([401, 402, 429, 500])('makes only one attempt on HTTP %s and leaves retries to the queue', async status => {
+    const { client, httpService } = buildClient();
+    httpService.request.mockReturnValue(of({ status, data: {}, headers: { 'retry-after': '120' } }));
+    await expect(client.getPurchaseInvoiceDataByCufe('cufe', 'company-token')).rejects.toMatchObject({ upstreamStatus: status, retryAfterMs: 120000 });
+    expect(httpService.request).toHaveBeenCalledTimes(1);
+  });
+  it.each(['', '   '])('rejects missing company credentials without using a global token', async token => {
+    const { client, httpService } = buildClient({ 'nextPyme.apiToken': 'global-token' });
+    await expect(client.getPurchaseInvoiceDataByCufe('cufe', token)).rejects.toThrow('token de NextPyme');
+    expect(httpService.request).not.toHaveBeenCalled();
+  });
+  it.each([{ success: false, data: DOWNLOAD_JSON }, { success: true, data: null }, '<html/>'])('rejects invalid successful responses', async data => {
+    const { client, httpService } = buildClient();
+    httpService.request.mockReturnValue(of({ status: 200, data }));
+    await expect(client.getPurchaseInvoiceDataByCufe('cufe', 'company-token')).rejects.toThrow('datos de la factura');
+  });
+  it('does not expose credentials from network failures', async () => {
+    const { client, httpService } = buildClient();
+    httpService.request.mockReturnValue(throwError(() => new Error('private-token')));
+    await expect(client.getPurchaseInvoiceDataByCufe('cufe', 'company-token')).rejects.toThrow('No se pudieron consultar');
+  });
 });

@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { mapInvoiceXmlToPurchaseInvoiceDownload } from '../electronic-document/mappers/invoice-xml-to-purchase-invoice-download.mapper';
+import { mapNextPymeJsonToPurchaseDownload } from '../electronic-document/mappers/nextpyme-json-to-purchase-download.mapper';
 import { parsePurchaseDownloadExcel } from './purchase-download-excel';
 import type { PurchaseDownloadGroup } from './purchase-download-group';
 import { PurchaseNextpymeLimiter } from './purchase-nextpyme-limiter';
@@ -15,10 +16,12 @@ export function validatePurchaseOwnership(detail: { cufe: string; buyer: { docum
   const isBuyer = purchaseNit(detail.buyer.documentNumber ?? '') === ownNit;
   const isIssuer = purchaseNit(detail.issuer?.documentNumber ?? '') === ownNit;
   if (detail.cufe.toLowerCase() !== cufe.toLowerCase() || !ownNit || (!isBuyer && !isIssuer))
-    throw new ForbiddenException('El XML no corresponde a un documento de esta empresa.');
+    throw new ForbiddenException('La factura no corresponde a un documento de esta empresa.');
 }
 
 type JobRow = { rowIndex: number; cufe: string; issuerName: string; errors: string[]; group?: PurchaseDownloadGroup; status?: string; error?: string; documentId?: string; attempts?: number; nextAttemptAt?: string };
+const MAX_PURCHASE_RETRIES = 3;
+const MAX_PURCHASE_ATTEMPTS = 1 + MAX_PURCHASE_RETRIES;
 const MAX_PURCHASE_RETRY_DELAY_MS = 5 * 60 * 1000;
 @Injectable()
 export class PurchasesService implements OnModuleInit, OnModuleDestroy {
@@ -211,12 +214,34 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
     return { items, total: count.total, page, limit: 20 };
   }
   async document(companyId: string, id: string, includeXml = true) {
-    await this.account(companyId);
+    const account = await this.account(companyId);
     const [row] = await this.db.query(`SELECT id,detail,xml FROM purchase_download_documents WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL`, [companyId, id]);
     if (!row) throw new NotFoundException('No se encontró la compra en esta empresa.');
-    // Re-read saved XML so previous imports also expose tax codes and rates. No external request or quota consumption.
-    const parsed = mapInvoiceXmlToPurchaseInvoiceDownload(row.xml, row.id, row.detail.cufe);
-    return { ...row, detail: { ...row.detail, items: parsed.items, taxes: parsed.taxes }, xml: includeXml ? row.xml : null };
+    // Excel/PDF use saved JSON. Fetch the original XML only on explicit download.
+    if (includeXml && !row.xml) {
+      const deadline = Date.now() + 60000;
+      let permit = await this.requestLimiter.take();
+      while (!permit.allowed && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, Math.min(1000, permit.retryAfterMs, Math.max(1, deadline - Date.now()))));
+        permit = await this.requestLimiter.take();
+      }
+      if (!permit.allowed) throw new ServiceUnavailableException('Hay consultas en curso. Intenta descargar el XML nuevamente en un momento.');
+      try {
+        const xml = await this.nextpyme.getInvoiceXmlByCufe(row.detail.cufe, account.next_pyme_token);
+        const parsed = mapInvoiceXmlToPurchaseInvoiceDownload(xml, row.id, row.detail.cufe);
+        validatePurchaseOwnership(parsed, account.nit, row.detail.cufe);
+        await this.db.query('UPDATE purchase_download_documents SET xml=$3 WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL', [companyId, id, xml]);
+        row.xml = xml;
+      } catch (error) {
+        if (error instanceof NextPymeXmlDownloadError && error.upstreamStatus === 429) await this.requestLimiter.coolDown(Math.max(60000, error.retryAfterMs));
+        throw error;
+      } finally {
+        await this.requestLimiter.release(permit.leaseId!);
+      }
+    }
+    // Keep tax enrichment for legacy XML imports without replacing JSON source data.
+    const parsed = row.xml && row.detail.source !== 'nextpyme-json' ? mapInvoiceXmlToPurchaseInvoiceDownload(row.xml, row.id, row.detail.cufe) : null;
+    return { ...row, detail: parsed ? { ...row.detail, items: parsed.items, taxes: parsed.taxes } : row.detail, xml: includeXml ? row.xml : null };
   }
   async tick() {
     if (this.busy) return false;
@@ -227,6 +252,14 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
         (UPDATE purchase_download_jobs SET status='RUNNING',lease_id=$1,updated_at=now() WHERE id IN(SELECT id FROM candidate) RETURNING *) SELECT * FROM changed`, [lease]);
       if (!job) return false;
       const allRows = job.rows as JobRow[];
+      // Apply the limit to durable retries left by older workers as well.
+      for (const row of allRows) {
+        if (row.status === 'RETRY' && (row.attempts ?? 0) >= MAX_PURCHASE_ATTEMPTS) {
+          row.status = 'ERROR';
+          row.error = `Se agotaron los ${MAX_PURCHASE_RETRIES} reintentos automáticos. Puedes reintentar los pendientes manualmente.`;
+          delete row.nextAttemptAt;
+        }
+      }
       const firstPass = allRows.filter(row => !row.status);
       const pendingRows = firstPass.length ? firstPass : allRows.filter(row => row.status === 'RETRY' && (!row.nextAttemptAt || Date.parse(row.nextAttemptAt) <= Date.now()));
       let deferForMs = 0;
@@ -246,9 +279,9 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
               deferForMs = permit.retryAfterMs;
               break;
             }
-            let xml: string;
+            let data: Awaited<ReturnType<NextPymeApiClient['getPurchaseInvoiceDataByCufe']>>;
             try {
-              xml = await this.nextpyme.getInvoiceXmlByCufe(row.cufe, account.next_pyme_token);
+              data = await this.nextpyme.getPurchaseInvoiceDataByCufe(row.cufe, account.next_pyme_token);
             } catch (error) {
               // Publish provider cooldown before releasing the shared request slot.
               if (error instanceof NextPymeXmlDownloadError && error.upstreamStatus === 429) {
@@ -258,8 +291,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
             } finally {
               await this.requestLimiter.release(permit.leaseId!);
             }
-            if (/<!DOCTYPE|<!ENTITY/i.test(xml) || Buffer.byteLength(xml) > 10 * 1024 * 1024) throw new BadRequestException('El XML recibido no es válido.');
-            const id = randomUUID(), detail = { ...mapInvoiceXmlToPurchaseInvoiceDownload(xml, id, row.cufe), downloadGroup: row.group ?? null };
+            const id = randomUUID(), detail = { ...mapNextPymeJsonToPurchaseDownload(data, id, row.cufe), source: 'nextpyme-json', downloadGroup: row.group ?? null };
             validatePurchaseOwnership(detail, account.nit, row.cufe);
             await this.db.transaction(async manager => {
               await manager.query(`SELECT pg_advisory_xact_lock(hashtext('purchase-downloads:' || $1))`, [job.company_id]);
@@ -268,7 +300,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
               const fresh = await this.account(job.company_id, true);
               if (fresh.document_limit !== null && fresh.used >= fresh.document_limit) throw new ForbiddenException('Se agotó el cupo del plan Tu token.');
               await manager.query(`INSERT INTO purchase_download_documents(id,company_id,cufe,invoice_number,supplier_name,supplier_nit,issue_date,total,xml,detail)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`, [id, job.company_id, row.cufe, detail.invoiceNumber, detail.issuer.name, detail.issuer.documentNumber, detail.issueDate, detail.total, xml, JSON.stringify(detail)]);
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`, [id, job.company_id, row.cufe, detail.invoiceNumber, detail.issuer.name, detail.issuer.documentNumber, detail.issueDate, detail.total, null, JSON.stringify(detail)]);
               row.documentId = id; row.status = 'IMPORTED';
             });
           }
@@ -284,12 +316,11 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
           const providerError = error instanceof NextPymeXmlDownloadError ? error : null;
           const retryable = providerError ? providerError.retryable : !(error instanceof ForbiddenException || error instanceof BadRequestException || error instanceof ServiceUnavailableException);
           const retryDelayMs = Math.max(Math.min(MAX_PURCHASE_RETRY_DELAY_MS, 5000 * 3 ** Math.min(4, row.attempts - 1)), providerError?.retryAfterMs ?? 0, providerError?.upstreamStatus === 429 ? 60000 : 0);
-          // Transient failures stay in the durable queue until they succeed.
-          row.status = retryable ? 'RETRY' : 'ERROR';
+          row.status = retryable && row.attempts < MAX_PURCHASE_ATTEMPTS ? 'RETRY' : 'ERROR';
           row.error = error instanceof ForbiddenException || error instanceof BadRequestException ? error.message
             : providerError?.upstreamStatus === 401 || providerError?.upstreamStatus === 403 ? 'NextPyme rechazó el token de la empresa. Solicita a administración que revise la configuración.'
             : row.status === 'RETRY' ? 'Consulta pendiente. Se reintentará automáticamente al terminar el recorrido del archivo.'
-            : `No se pudo obtener un XML válido después de ${row.attempts} intento(s)${providerError?.upstreamStatus ? ` (NextPyme HTTP ${providerError.upstreamStatus})` : ''}. Puedes reintentar los pendientes.`;
+            : `No se pudieron obtener los datos de la factura después de ${row.attempts} intento(s)${providerError?.upstreamStatus ? ` (NextPyme HTTP ${providerError.upstreamStatus})` : ''}. Puedes reintentar los pendientes.`;
           if (row.status === 'RETRY') row.nextAttemptAt = new Date(Date.now() + retryDelayMs).toISOString();
           else delete row.nextAttemptAt;
         }
@@ -304,7 +335,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
           next_run_at=now()+($4::int * interval '1 millisecond'),updated_at=now()
           WHERE id=$1 AND lease_id=$2`, [job.id, lease, JSON.stringify(allRows), Math.min(2147483647, Math.max(1, Math.ceil(delayMs)))]);
       } else {
-        await this.db.query(`UPDATE purchase_download_jobs SET status='DONE',updated_at=now() WHERE id=$1 AND lease_id=$2`, [job.id, lease]);
+        await this.db.query(`UPDATE purchase_download_jobs SET status='DONE',rows=$3::jsonb,updated_at=now() WHERE id=$1 AND lease_id=$2`, [job.id, lease, JSON.stringify(allRows)]);
       }
       return true;
     } finally { this.busy = false; }
