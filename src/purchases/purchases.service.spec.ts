@@ -173,8 +173,8 @@ it('resolves every filtered ID in one scoped query without loading details or XM
   expect(db.query).toHaveBeenCalledTimes(1);
   const [sql, args] = db.query.mock.calls[0];
   expect(sql).toContain('SELECT id FROM purchase_download_documents WHERE company_id=$1');
-  expect(sql).not.toMatch(/LIMIT|OFFSET|xml|detail/i);
-  expect(args).toEqual(['company', 'Proveedor', '2026-12-01', '2026-12-31']);
+  expect(sql).not.toMatch(/LIMIT|OFFSET|xml/i);
+  expect(args).toEqual(['company', 'Proveedor', '2026-12-01', '2026-12-31', 'ALL', null]);
   await expect(service.ids('company', { from: 'invalid-date' })).rejects.toThrow(BadRequestException);
   expect(db.query).toHaveBeenCalledTimes(1);
 });
@@ -185,4 +185,111 @@ it('shares literal search escaping between listing and all IDs', async () => {
   jest.spyOn(service, 'account').mockResolvedValue({} as never);
   await service.ids('company', { search: '100%_x' });
   expect(db.query.mock.calls[0][1][1]).toBe('100\\%\\_x');
+});
+
+it('accepts both issued and received XML while checking its CUFE and company association', () => {
+  const detail = { cufe: 'abc', issuer: { documentNumber: '900.123.456-7' }, buyer: { documentNumber: '901999999' } };
+  expect(() => validatePurchaseOwnership(detail, '900123456', 'ABC')).not.toThrow();
+  expect(() => validatePurchaseOwnership(detail, '901999999', 'abc')).not.toThrow();
+  expect(() => validatePurchaseOwnership(detail, '999999999', 'abc')).toThrow(ForbiddenException);
+  expect(() => validatePurchaseOwnership(detail, '900123456', 'other')).toThrow(ForbiddenException);
+});
+
+it.each(['EMITIDO', 'RECIBIDO'])('applies the %s direction to both all IDs and paginated results, including unclassified imports', async group => {
+  const db = { query: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([]) };
+  const service = new PurchasesService(db as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  await service.ids('company', { group });
+  await service.list('company', { group });
+  const [idsSql, idsArgs] = db.query.mock.calls[0];
+  expect(idsArgs).toEqual(['company', '', null, null, group, null]);
+  expect(idsSql).toContain("COALESCE(detail->>'downloadGroup','') NOT IN ('EMITIDO','RECIBIDO')");
+  expect(idsSql).toContain("detail->>'downloadGroup'=$5");
+  expect(db.query.mock.calls[2][0]).toContain('OFFSET $7');
+  expect(db.query.mock.calls[2][1]).toEqual([...idsArgs, 0]);
+  await expect(service.ids('company', { group: 'invalid' })).rejects.toThrow(BadRequestException);
+});
+it('keeps the source direction when reusing an existing CUFE without calling NextPyme or consuming quota', async () => {
+  const row = { rowIndex: 2, cufe: 'a'.repeat(96), issuerName: '', errors: [], group: 'EMITIDO' };
+  const db = { query: jest.fn().mockResolvedValueOnce([{ id: 'job', company_id: 'company', rows: [row] }])
+    .mockResolvedValueOnce([{ id: 'existing' }]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'job' }]).mockResolvedValueOnce([]) };
+  const nextpyme = { getInvoiceXmlByCufe: jest.fn() };
+  const service = new PurchasesService(db as never, nextpyme as never);
+  jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  await service.tick();
+  expect(row).toMatchObject({ status: 'REUSED', documentId: 'existing' });
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('jsonb_set'), ['company', 'existing', 'EMITIDO']);
+  expect(nextpyme.getInvoiceXmlByCufe).not.toHaveBeenCalled();
+});
+
+it.each([undefined, 'EMITIDO', 'RECIBIDO'])('stores new XML with optional source group %s without requiring it for CUFE-only imports', async group => {
+  const cufe = 'a'.repeat(96);
+  const row = { rowIndex: 1, cufe, issuerName: '', errors: [], group };
+  const query = jest.fn(async (sql: string, _args?: unknown[]) => {
+    if (sql.includes('WITH candidate')) return [{ id: 'job', company_id: 'company', rows: [row] }];
+    if (sql.includes('WITH changed')) return [{ id: 'job' }];
+    return [];
+  });
+  const db = { query, transaction: jest.fn(async work => work({ query })) };
+  const nextpyme = { getInvoiceXmlByCufe: jest.fn().mockResolvedValue(DOWNLOAD_XML.replaceAll('cufe-123', cufe)) };
+  const service = new PurchasesService(db as never, nextpyme as never);
+  jest.spyOn(service, 'account').mockResolvedValue({ nit: '900123456', next_pyme_token: 'test-only', document_limit: 100, used: 0 } as never);
+  await service.tick();
+  expect(row).toMatchObject({ status: 'IMPORTED' });
+  const saved = query.mock.calls.find(([sql]) => sql.includes('INSERT INTO purchase_download_documents'));
+  expect(saved).toBeDefined();
+  expect(JSON.parse(saved![1]![9] as string).downloadGroup).toBe(group ?? null);
+  expect(nextpyme.getInvoiceXmlByCufe).toHaveBeenCalledTimes(1);
+});
+
+it('lists import history with company scope, counts and page correction without returning every XML or job row', async () => {
+  const db = { query: jest.fn().mockResolvedValueOnce([{ total: 21 }]).mockResolvedValueOnce([{ id: 'batch', fileName: null, totalRows: 3 }]) };
+  const service = new PurchasesService(db as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  expect(await service.imports('company', '999')).toMatchObject({ total: 21, page: 2, limit: 20, items: [{ id: 'batch' }] });
+  expect(db.query.mock.calls[1][1]).toEqual(['company', 20]);
+  expect(db.query.mock.calls[1][0]).toContain('WHERE job.company_id=$1');
+  expect(db.query.mock.calls[1][0]).toContain('job.file_name AS "fileName"');
+  expect(db.query.mock.calls[1][0]).not.toContain('SELECT job.rows');
+});
+it('opens a historical import with reused documents and errors and rejects another company import', async () => {
+  const db = { query: jest.fn().mockResolvedValueOnce([{ id: 'batch', fileName: 'compras.xlsx', rows: [
+    { cufe: 'a', status: 'IMPORTED' }, { cufe: 'b', status: 'REUSED' }, { cufe: 'c', status: 'ERROR' },
+  ] }]).mockResolvedValueOnce([]) };
+  const service = new PurchasesService(db as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  expect(await service.importDetails('company', 'batch')).toMatchObject({ totalRows: 3, importedRows: 1, reusedRows: 1, errorRows: 1 });
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining('company_id=$1 AND id=$2'), ['company', 'batch']);
+  await expect(service.importDetails('other-company', 'batch')).rejects.toThrow(NotFoundException);
+});
+it('uses the same company-scoped import membership for paginated records and selecting every ID, including reused records', async () => {
+  const importId = 'c1ac209b-d018-4a11-b1d9-f29ad6f07b16';
+  const db = { query: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([]) };
+  const service = new PurchasesService(db as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  await service.ids('company', { importId });
+  await service.list('company', { importId });
+  const [sql, args] = db.query.mock.calls[0];
+  expect(args).toEqual(['company', '', null, null, 'ALL', importId]);
+  expect(sql).toContain('batch.company_id=purchase_download_documents.company_id');
+  expect(sql).toContain("entry.value->>'documentId'=purchase_download_documents.id::text");
+  expect(sql).toContain("entry.value->>'cufe'=purchase_download_documents.cufe");
+  expect(db.query.mock.calls[2][1]).toEqual([...args, 0]);
+  expect(db.query.mock.calls[2][0]).toContain('OFFSET $7');
+  await expect(service.ids('company', { importId: 'bad' })).rejects.toThrow(BadRequestException);
+});
+
+it('stores only the uploaded workbook basename and selected rows in the import history', async () => {
+  const query = jest.fn().mockResolvedValue([]);
+  const db = { transaction: jest.fn(async work => work({ query })) };
+  const service = new PurchasesService(db as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({ next_pyme_token: 'test-only' } as never);
+  const rows = [{ rowIndex: 1, cufe: 'a'.repeat(96), issuerName: '', errors: [] }, { rowIndex: 2, cufe: 'b'.repeat(96), issuerName: '', errors: [] }];
+  jest.spyOn(service, 'preview').mockReturnValue(rows);
+  jest.spyOn(service as any, 'wakeWorker').mockImplementation(() => {});
+  await service.start('company', { originalname: 'C:\\fakepath\\compras.xlsx' } as Express.Multer.File, [2]);
+  const saved = query.mock.calls.find(([sql]) => sql.includes('INSERT INTO purchase_download_jobs'));
+  expect(saved).toBeDefined();
+  expect(saved![1][3]).toBe('compras.xlsx');
+  expect(JSON.parse(saved![1][2])).toEqual([rows[1]]);
 });

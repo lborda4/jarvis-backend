@@ -10,11 +10,15 @@ export class PurchasesController {
   @Get('status') @Header('Cache-Control','no-store')
   status(@CurrentUser() user: AuthenticatedUser) { return this.service.status(getAuthenticatedCompanyId(user)); }
   @Get() @Header('Cache-Control','no-store')
-  list(@CurrentUser() user: AuthenticatedUser, @Query() query: { search?: string; from?: string; to?: string; page?: string }) { return this.service.list(getAuthenticatedCompanyId(user), query); }
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: { search?: string; from?: string; to?: string; group?: string; importId?: string; page?: string }) { return this.service.list(getAuthenticatedCompanyId(user), query); }
   @Get('jobs') @Header('Cache-Control','no-store')
   jobs(@CurrentUser() user: AuthenticatedUser) { return this.service.jobs(getAuthenticatedCompanyId(user)); }
   @Get('ids') @Header('Cache-Control','no-store')
-  ids(@CurrentUser() user: AuthenticatedUser, @Query() query: { search?: string; from?: string; to?: string }) { return this.service.ids(getAuthenticatedCompanyId(user), query); }
+  ids(@CurrentUser() user: AuthenticatedUser, @Query() query: { search?: string; from?: string; to?: string; group?: string; importId?: string }) { return this.service.ids(getAuthenticatedCompanyId(user), query); }
+  @Get('imports') @Header('Cache-Control','no-store')
+  imports(@CurrentUser() user: AuthenticatedUser, @Query('page') page?: string) { return this.service.imports(getAuthenticatedCompanyId(user), page); }
+  @Get('imports/:id') @Header('Cache-Control','no-store')
+  importDetails(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) { return this.service.importDetails(getAuthenticatedCompanyId(user), id); }
   @Get(':id') @Header('Cache-Control','no-store')
   document(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Query('includeXml') includeXml?: string) { return this.service.document(getAuthenticatedCompanyId(user), id, includeXml !== 'false'); }
   @Post('preview') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))

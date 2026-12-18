@@ -3,15 +3,20 @@ import { DataSource } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { mapInvoiceXmlToPurchaseInvoiceDownload } from '../electronic-document/mappers/invoice-xml-to-purchase-invoice-download.mapper';
-import { parseDianSalesInvoiceExcel } from '../invoices/helpers/sales-invoice-excel.helper';
-import { validatePurchaseInvoiceExcelRows } from '../invoices/helpers/purchase-invoice-import-validation.helper';
+import { parsePurchaseDownloadExcel } from './purchase-download-excel';
+import type { PurchaseDownloadGroup } from './purchase-download-group';
+
 
 export const purchaseNit = (value: string) => String(value ?? '').split('-')[0].replace(/\D/g, '');
-export function validatePurchaseOwnership(detail: { cufe: string; buyer: { documentNumber: string | null } }, nit: string, cufe: string) {
-  if (detail.cufe.toLowerCase() !== cufe.toLowerCase() || !purchaseNit(nit) || purchaseNit(detail.buyer.documentNumber ?? '') !== purchaseNit(nit))
-    throw new ForbiddenException('El XML no corresponde a una compra de esta empresa.');
+export function validatePurchaseOwnership(detail: { cufe: string; buyer: { documentNumber: string | null }; issuer?: { documentNumber: string | null } }, nit: string, cufe: string) {
+  const ownNit = purchaseNit(nit);
+  const isBuyer = purchaseNit(detail.buyer.documentNumber ?? '') === ownNit;
+  const isIssuer = purchaseNit(detail.issuer?.documentNumber ?? '') === ownNit;
+  if (detail.cufe.toLowerCase() !== cufe.toLowerCase() || !ownNit || (!isBuyer && !isIssuer))
+    throw new ForbiddenException('El XML no corresponde a un documento de esta empresa.');
 }
-type JobRow = { rowIndex: number; cufe: string; issuerName: string; errors: string[]; status?: string; error?: string; documentId?: string };
+
+type JobRow = { rowIndex: number; cufe: string; issuerName: string; errors: string[]; group?: PurchaseDownloadGroup; status?: string; error?: string; documentId?: string };
 @Injectable()
 export class PurchasesService implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setTimeout>;
@@ -81,19 +86,15 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
       priceCop: row.sale_price_cop == null ? null : Number(row.sale_price_cop) };
   }
   preview(file?: Express.Multer.File): JobRow[] {
-    if (!file || !/\.xlsx?$/i.test(file.originalname)) throw new BadRequestException('Adjunta el Excel de facturas recibidas de la DIAN (.xls o .xlsx).');
-    const { rows } = parseDianSalesInvoiceExcel(file.buffer);
-    if (!rows.length || rows.length > 200) throw new BadRequestException('El archivo debe contener entre 1 y 200 facturas de compra.');
-    const report = validatePurchaseInvoiceExcelRows(rows);
-    return rows.map((row, index) => ({ rowIndex: index + 1, cufe: row.cufe.trim().toLowerCase(), issuerName: row.issuerName,
-      errors: [...report.errors.filter(error => error.rowIndex === index + 1).map(error => error.reason),
-        ...(!/^[a-f\d]{96}$/i.test(row.cufe.trim()) ? ['El CUFE debe tener 96 caracteres hexadecimales.'] : [])] }));
+    if (!file || !/\.xlsx?$/i.test(file.originalname)) throw new BadRequestException('Adjunta un Excel de la DIAN o con CUFEs en la primera columna (.xls o .xlsx).');
+    return parsePurchaseDownloadExcel(file.buffer);
   }
   async start(companyId: string, file: Express.Multer.File | undefined, selectedRows: unknown) {
     const account = await this.account(companyId, true);
     if (!account.next_pyme_token) throw new BadRequestException('Administración debe configurar el token de NextPyme de la empresa antes de cargar compras.');
     if (!Array.isArray(selectedRows) || !selectedRows.length || selectedRows.some(n => !Number.isInteger(n))) throw new BadRequestException('Selecciona las filas que quieres cargar.');
     const preview = this.preview(file), selected = new Set(selectedRows);
+    const fileName = String(file?.originalname ?? '').split(/[\\/]/).pop()?.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 255) || null;
     const rows = preview.filter(row => selected.has(row.rowIndex));
     if (rows.length !== selected.size || rows.some(row => row.errors.length)) throw new BadRequestException('Selecciona únicamente registros válidos del Excel.');
     const id = randomUUID();
@@ -101,7 +102,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
       await manager.query(`SELECT pg_advisory_xact_lock(hashtext('purchase-downloads:' || $1))`, [companyId]);
       const [pending] = await manager.query(`SELECT id FROM purchase_download_jobs WHERE company_id=$1 AND status IN ('PENDING','RUNNING')`, [companyId]);
       if (pending) throw new BadRequestException('Ya hay una carga en curso para esta empresa. Espera a que termine.');
-      await manager.query(`INSERT INTO purchase_download_jobs(id,company_id,rows) VALUES($1,$2,$3::jsonb)`, [id, companyId, JSON.stringify(rows)]);
+      await manager.query(`INSERT INTO purchase_download_jobs(id,company_id,rows,file_name) VALUES($1,$2,$3::jsonb,$4)`, [id, companyId, JSON.stringify(rows), fileName]);
     });
     this.wakeWorker();
     return { id };
@@ -112,25 +113,53 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
     if (jobs.some(job => job.status === 'PENDING' || job.status === 'RUNNING')) this.wakeWorker();
     return jobs;
   }
-  private purchaseFilters(companyId: string, query: { search?: string; from?: string; to?: string }) {
+  async imports(companyId: string, pageValue?: string) {
+    await this.account(companyId);
+    const [count] = await this.db.query('SELECT count(*)::int total FROM purchase_download_jobs WHERE company_id=$1', [companyId]);
+    const page = Math.min(Math.max(1, Number.parseInt(pageValue ?? '1') || 1), Math.max(1, Math.ceil(count.total / 20)));
+    const items = await this.db.query(`SELECT job.id, job.file_name AS "fileName", job.created_at AS "createdAt", job.status,
+      jsonb_array_length(job.rows) AS "totalRows",
+      (SELECT count(*)::int FROM jsonb_array_elements(job.rows) entry WHERE entry->>'status'='IMPORTED') AS "importedRows",
+      (SELECT count(*)::int FROM jsonb_array_elements(job.rows) entry WHERE entry->>'status'='REUSED') AS "reusedRows",
+      (SELECT count(*)::int FROM jsonb_array_elements(job.rows) entry WHERE entry->>'status'='ERROR') AS "errorRows"
+      FROM purchase_download_jobs job WHERE job.company_id=$1 ORDER BY job.created_at DESC,job.id DESC LIMIT 20 OFFSET $2`, [companyId, (page - 1) * 20]);
+    return { items, total: count.total, page, limit: 20 };
+  }
+  async importDetails(companyId: string, id: string) {
+    await this.account(companyId);
+    const [job] = await this.db.query(`SELECT id, file_name AS "fileName", created_at AS "createdAt", status, rows
+      FROM purchase_download_jobs WHERE company_id=$1 AND id=$2`, [companyId, id]);
+    if (!job) throw new NotFoundException('No se encontró esta importación en la empresa.');
+    const rows = job.rows as JobRow[];
+    return { ...job, totalRows: rows.length, importedRows: rows.filter(row => row.status === 'IMPORTED').length,
+      reusedRows: rows.filter(row => row.status === 'REUSED').length, errorRows: rows.filter(row => row.status === 'ERROR').length };
+  }
+  private purchaseFilters(companyId: string, query: { search?: string; from?: string; to?: string; group?: string; importId?: string }) {
     const search = String(query.search ?? '').trim().slice(0, 200).replace(/[\\%_]/g, '\\$&');
     for (const date of [query.from, query.to]) if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)))) throw new BadRequestException('Revisa las fechas del filtro.');
-    const filter = `company_id=$1 AND ($2='' OR invoice_number ILIKE '%'||$2||'%' OR supplier_name ILIKE '%'||$2||'%' OR supplier_nit ILIKE '%'||$2||'%') AND ($3::date IS NULL OR issue_date >= $3::date) AND ($4::date IS NULL OR issue_date <= $4::date)`;
-    const args = [companyId, search, query.from || null, query.to || null];
+    const importId = query.importId || null;
+    if (importId && !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(importId)) throw new BadRequestException('Selecciona una importación válida.');
+    const group = query.group || 'ALL';
+    if (!['ALL', 'EMITIDO', 'RECIBIDO'].includes(group)) throw new BadRequestException('Selecciona emitidos, recibidos o ambos.');
+    const filter = `company_id=$1 AND ($2='' OR invoice_number ILIKE '%'||$2||'%' OR supplier_name ILIKE '%'||$2||'%' OR supplier_nit ILIKE '%'||$2||'%') AND ($3::date IS NULL OR issue_date >= $3::date) AND ($4::date IS NULL OR issue_date <= $4::date) AND ($5='ALL' OR COALESCE(detail->>'downloadGroup','') NOT IN ('EMITIDO','RECIBIDO') OR detail->>'downloadGroup'=$5) AND ($6::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM purchase_download_jobs batch CROSS JOIN LATERAL jsonb_array_elements(batch.rows) AS entry(value)
+      WHERE batch.id=$6::uuid AND batch.company_id=purchase_download_documents.company_id
+      AND (entry.value->>'documentId'=purchase_download_documents.id::text OR entry.value->>'cufe'=purchase_download_documents.cufe)))`;
+    const args = [companyId, search, query.from || null, query.to || null, group, importId];
     return { filter, args };
   }
-  async ids(companyId: string, query: { search?: string; from?: string; to?: string }) {
+  async ids(companyId: string, query: { search?: string; from?: string; to?: string; group?: string; importId?: string }) {
     await this.account(companyId);
     const { filter, args } = this.purchaseFilters(companyId, query);
     const rows = await this.db.query(`SELECT id FROM purchase_download_documents WHERE ${filter} ORDER BY issue_date DESC NULLS LAST,id`, args);
     return { ids: rows.map((row: { id: string }) => row.id) };
   }
-  async list(companyId: string, query: { search?: string; from?: string; to?: string; page?: string }) {
+  async list(companyId: string, query: { search?: string; from?: string; to?: string; group?: string; importId?: string; page?: string }) {
     await this.account(companyId);
     const { filter, args } = this.purchaseFilters(companyId, query);
     const [count] = await this.db.query(`SELECT count(*)::int total FROM purchase_download_documents WHERE ${filter}`, args);
     const page = Math.min(Math.max(1, Number.parseInt(query.page ?? '1') || 1), Math.max(1, Math.ceil(count.total / 20)));
-    const items = await this.db.query(`SELECT id,cufe,invoice_number,supplier_name,supplier_nit,issue_date,total,detail->>'currency' AS currency FROM purchase_download_documents WHERE ${filter} ORDER BY issue_date DESC NULLS LAST,id LIMIT 20 OFFSET $5`, [...args, (page - 1) * 20]);
+    const items = await this.db.query(`SELECT id,cufe,invoice_number,supplier_name,supplier_nit,issue_date,total,detail->>'currency' AS currency FROM purchase_download_documents WHERE ${filter} ORDER BY issue_date DESC NULLS LAST,id LIMIT 20 OFFSET $7`, [...args, (page - 1) * 20]);
     return { items, total: count.total, page, limit: 20 };
   }
   async document(companyId: string, id: string, includeXml = true) {
@@ -160,7 +189,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
             if (account.document_limit != null && account.used >= account.document_limit) throw new ForbiddenException('Se agotó el cupo del plan Tu token.');
             const xml = await this.nextpyme.getInvoiceXmlByCufe(row.cufe, account.next_pyme_token);
             if (/<!DOCTYPE|<!ENTITY/i.test(xml) || Buffer.byteLength(xml) > 10 * 1024 * 1024) throw new BadRequestException('El XML recibido no es válido.');
-            const id = randomUUID(), detail = mapInvoiceXmlToPurchaseInvoiceDownload(xml, id, row.cufe);
+            const id = randomUUID(), detail = { ...mapInvoiceXmlToPurchaseInvoiceDownload(xml, id, row.cufe), downloadGroup: row.group ?? null };
             validatePurchaseOwnership(detail, account.nit, row.cufe);
             await this.db.transaction(async manager => {
               await manager.query(`SELECT pg_advisory_xact_lock(hashtext('purchase-downloads:' || $1))`, [job.company_id]);
@@ -172,6 +201,9 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
                 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`, [id, job.company_id, row.cufe, detail.invoiceNumber, detail.issuer.name, detail.issuer.documentNumber, detail.issueDate, detail.total, xml, JSON.stringify(detail)]);
               row.documentId = id; row.status = 'IMPORTED';
             });
+          }
+          if (row.group && row.documentId && row.status === 'REUSED') {
+            await this.db.query(`UPDATE purchase_download_documents SET detail=jsonb_set(detail, '{downloadGroup}', to_jsonb($3::text), true) WHERE company_id=$1 AND id=$2`, [job.company_id, row.documentId, row.group]);
           }
         } catch (error) {
           row.status = 'ERROR';
