@@ -8,6 +8,7 @@ import { parseInvoiceRadianStatus, type InvoiceRadianStatus } from './nextpyme-r
 import { parseJarvisCertificateTerm, type JarvisCertificateTerm } from '../../../plan/jarvis-certificate-term';
 import { parseRadianEventResult, type RadianEventResult } from './nextpyme-radian-result';
 import { extractNextPymeInvoiceXml } from './nextpyme-invoice-xml.helper';
+import { NextPymeXmlDownloadError, nextpymeRetryAfterMs } from './nextpyme-xml-download.error';
 import { JarvisDianRejectionException } from '../helpers/jarvis-dian-rejection.exception';
 import { JarvisDocumentRejectionException } from '../helpers/jarvis-document-rejection.exception';
 import {
@@ -1292,16 +1293,19 @@ export class NextPymeApiClient {
           ' respuesta=' + (responseBody ?? '').split(token).join('[REDACTED]'),
       );
       if (response.status < 200 || response.status >= 300) {
-        throw new BadGatewayException(
+        throw new NextPymeXmlDownloadError(
           'NextPyme no permitio descargar el XML (HTTP ' +
             response.status +
             '). Intenta de nuevo o revisa la integracion de la empresa.',
+          response.status,
+          nextpymeRetryAfterMs(response.headers?.['retry-after']),
         );
       }
       return extractNextPymeInvoiceXml(response.data);
     } catch (error) {
-      if (error instanceof BadGatewayException) throw error;
-      throw new BadGatewayException(
+      if (error instanceof NextPymeXmlDownloadError) throw error;
+      if (error instanceof BadGatewayException) throw new NextPymeXmlDownloadError(error.message);
+      throw new NextPymeXmlDownloadError(
         'No se pudo obtener el XML de NextPyme. Intenta descargar la factura nuevamente.',
       );
     }

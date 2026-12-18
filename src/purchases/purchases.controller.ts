@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors, Header } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors, Header } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { getAuthenticatedCompanyId } from '../auth/helpers/authenticated-company.helper';
@@ -9,6 +9,8 @@ export class PurchasesController {
   constructor(private service: PurchasesService) {}
   @Get('status') @Header('Cache-Control','no-store')
   status(@CurrentUser() user: AuthenticatedUser) { return this.service.status(getAuthenticatedCompanyId(user)); }
+  @Delete()
+  remove(@CurrentUser() user: AuthenticatedUser, @Body() body: { ids?: unknown }) { return this.service.remove(getAuthenticatedCompanyId(user), body?.ids); }
   @Get() @Header('Cache-Control','no-store')
   list(@CurrentUser() user: AuthenticatedUser, @Query() query: { search?: string; from?: string; to?: string; group?: string; importId?: string; page?: string }) { return this.service.list(getAuthenticatedCompanyId(user), query); }
   @Get('jobs') @Header('Cache-Control','no-store')
@@ -19,6 +21,8 @@ export class PurchasesController {
   imports(@CurrentUser() user: AuthenticatedUser, @Query('page') page?: string) { return this.service.imports(getAuthenticatedCompanyId(user), page); }
   @Get('imports/:id') @Header('Cache-Control','no-store')
   importDetails(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) { return this.service.importDetails(getAuthenticatedCompanyId(user), id); }
+  @Post('imports/:id/retry')
+  retryImport(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) { return this.service.retryImport(getAuthenticatedCompanyId(user), id); }
   @Get(':id') @Header('Cache-Control','no-store')
   document(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Query('includeXml') includeXml?: string) { return this.service.document(getAuthenticatedCompanyId(user), id, includeXml !== 'false'); }
   @Post('preview') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))

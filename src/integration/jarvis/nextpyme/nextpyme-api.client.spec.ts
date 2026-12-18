@@ -818,6 +818,11 @@ describe('NextPymeApiClient.listResolutions', () => {
 });
 
 describe('NextPymeApiClient.getInvoiceXmlByCufe', () => {
+  it('conserva el estado 429 y la espera del proveedor para la cola de reintentos', async () => {
+    const { client, httpService } = buildClient();
+    httpService.request.mockReturnValue(of({ status: 429, data: {}, headers: { 'retry-after': '120' } }));
+    await expect(client.getInvoiceXmlByCufe('cufe', 'company-token')).rejects.toMatchObject({ upstreamStatus: 429, retryAfterMs: 120000, retryable: true });
+  });
   it.each(['', '   '])('never falls back to the global token when the company token is missing', async companyToken => {
     const { client, httpService } = buildClient({ 'nextPyme.apiToken': 'global-token' });
     await expect(client.getInvoiceXmlByCufe('cufe', companyToken)).rejects.toThrow('La empresa no tiene un token');
