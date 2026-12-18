@@ -112,3 +112,17 @@ describe('original UBL to PDF data', () => {
     expect(() => map(xml, 'doc', 'cufe-123')).toThrow();
   });
 });
+
+it('preserves each XML tax code, percentage and exact amount, including consumption and unknown taxes', () => {
+  const tax = (code: string, name: string, percentage: number | null, amount: number) => `<cac:TaxSubtotal><cbc:TaxAmount>${amount}</cbc:TaxAmount><cac:TaxCategory>${percentage === null ? '' : '<cbc:Percent>' + percentage + '</cbc:Percent>'}<cac:TaxScheme><cbc:ID>${code}</cbc:ID><cbc:Name>${name}</cbc:Name></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>`;
+  const xml = DOWNLOAD_XML.replace(/(<cac:InvoiceLine>[\s\S]*?<cac:TaxTotal>)[\s\S]*?<\/cac:TaxTotal>/,
+    '$1' + tax('04', 'Consumo emisor', 8, 16) + tax('35', 'ICUI', 20, 40) + tax('ZZ', 'Otro impuesto específico', null, 3.25) + '</cac:TaxTotal>');
+  const dto = map(xml, 'doc', 'cufe-123');
+  expect(dto.items[0]).toMatchObject({ incPercentage: 8, incAmount: 16 });
+  expect(dto.items[0].taxes).toEqual([
+    { type: 'INC', dianTaxCode: '04', percentage: 8, amount: 16 },
+    { type: 'ICUI', dianTaxCode: '35', percentage: 20, amount: 40 },
+    { type: 'Otro impuesto específico', dianTaxCode: 'ZZ', percentage: null, amount: 3.25 },
+  ]);
+  expect(dto.taxes?.[0]).toMatchObject({ dianTaxCode: '01', percentage: 19, amount: 38 });
+});

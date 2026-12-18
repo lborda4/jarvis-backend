@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { assignWelcomeEmail } from './company-welcome-email';
-import { applyCompanyAdvisor } from '../auth/helpers/company-advisor-assignment';
+import { changeCompanyAdvisor } from '../auth/helpers/company-advisor-assignment';
 import { BillingOrder } from '../billing/billing-order.entity';
 import { clientLifecycleStatus } from './client-lifecycle';
 import { withBillingOperation } from '../integration/jarvis/helpers/jarvis-billing-operation';
@@ -431,7 +431,7 @@ export class AdminService {
         if (plan.provider === IntegrationProvider.JARVIS && !plan.commercialTerms) throw new BadRequestException('Selecciona un plan Jarvis del portafolio.');
       }
       const selection = plans.map(plan => ({ provider: plan.provider, planId: plan.id, previousPlanId: current.find(item => item.provider === plan.provider)!.plan!.id }));
-      const pending = await manager.getRepository(AdvisorSale).find({ where: { companyId, commissionStage: 'RENEWAL', paidAt: IsNull() } });
+      const pending = await manager.getRepository(AdvisorSale).find({ where: { companyId, commissionStage: 'RENEWAL', paidAt: IsNull(), commissionCancelledAt: IsNull() } });
       const existing = pending.filter(sale => sale.renewalRequest?.expectedDueDate === dueDate);
       if (existing.length) {
         const ids = existing.map(sale => sale.renewalRequest!.planId).sort();
@@ -514,7 +514,7 @@ export class AdminService {
         if (renewalApproval || billingApproval) {
           if (renewalApproval) {
           const pending = await manager.getRepository(AdvisorSale).findOne({ where: { id: renewalApproval.id }, lock: { mode: 'pessimistic_write' } });
-          if (!pending || pending.paidAt || pending.advisorId !== company.advisorId || !pending.renewalRequest)
+          if (!pending || pending.commissionCancelledAt || pending.paidAt || pending.advisorId !== company.advisorId || !pending.renewalRequest)
             throw new ConflictException('La solicitud cambió. Actualiza las comisiones antes de autorizarla.');
           }
           const currentPlans = await manager.getRepository(Integration).find({ where: { companyId, active: true }, relations: { plan: true } });
@@ -569,7 +569,7 @@ export class AdminService {
           if (!paidBy) throw new BadRequestException('No se pudo identificar quién registra el pago.');
           if (billingApproval) {
             const sales = manager.getRepository(AdvisorSale);
-            const pending = (await sales.find({ where: { companyId, advisorId: company.advisorId, commissionStage: 'RENEWAL', paidAt: IsNull() } }))
+            const pending = (await sales.find({ where: { companyId, advisorId: company.advisorId, commissionStage: 'RENEWAL', paidAt: IsNull(), commissionCancelledAt: IsNull() } }))
               .filter(sale => sale.renewalRequest?.expectedDueDate === request.expectedDueDate);
             if (pending.length) {
               if (pending.length !== selectedPlans.length || selectedPlans.some(plan => !pending.some(sale => sale.renewalRequest?.planId === plan.id && Number(sale.priceCop) === Number(billingApproval.items.find(item => item.planId === plan.id)?.amountCents) / 100)))
@@ -582,7 +582,7 @@ export class AdminService {
           }
           if (renewalApproval) {
             const sales = manager.getRepository(AdvisorSale);
-            const pending = (await sales.find({ where: { companyId, advisorId: company.advisorId, commissionStage: 'RENEWAL', paidAt: IsNull() } }))
+            const pending = (await sales.find({ where: { companyId, advisorId: company.advisorId, commissionStage: 'RENEWAL', paidAt: IsNull(), commissionCancelledAt: IsNull() } }))
               .filter(sale => sale.renewalRequest?.expectedDueDate === request.expectedDueDate);
             const expected = selection ?? pending.map(sale => ({ provider: sale.provider, planId: sale.renewalRequest!.planId }));
             if (pending.length !== expected.length || expected.some(plan => !pending.some(sale => sale.provider === plan.provider && sale.renewalRequest?.planId === plan.planId)))
@@ -651,7 +651,7 @@ export class AdminService {
       if (request.advisorId !== undefined) {
         const advisor = request.advisorId ? await manager.getRepository(Advisor).findOne({ where: { id: request.advisorId }, relations: { user: true } }) : null;
         if (request.advisorId && (!advisor?.user || advisor.user.role !== UserRole.ADVISOR)) throw new NotFoundException('Comercial no encontrado.');
-        applyCompanyAdvisor(company, request.advisorId, advisor?.user.name ?? null, request.expectedAdvisorId);
+        await changeCompanyAdvisor(manager, company, request.advisorId, advisor?.user.name ?? null, request.expectedAdvisorId);
       } else if (!company.advisorId) company.commercial = typeof request.commercial === 'string' ? request.commercial.trim() || null : null;
       if (email !== undefined) await assignWelcomeEmail(manager, company, email);
       await repository.save(company);

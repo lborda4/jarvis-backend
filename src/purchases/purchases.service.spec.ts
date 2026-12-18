@@ -1,3 +1,4 @@
+import { DOWNLOAD_XML } from '../electronic-document/mappers/invoice-xml-download.fixture';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PurchasesService, purchaseNit, validatePurchaseOwnership } from './purchases.service';
 describe('Tu token: aislamiento y procesamiento sin IA', () => {
@@ -147,4 +148,17 @@ describe('Tu token: aislamiento y procesamiento sin IA', () => {
     expect(db.query).toHaveBeenCalledTimes(2);
     expect(jest.getTimerCount()).toBe(0);
   });
+});
+
+it('enriches previous imports from saved XML without calling NextPyme or returning XML when not requested', async () => {
+  const db = { query: jest.fn().mockResolvedValue([{ id: 'doc', detail: { cufe: 'cufe-123', items: [], marker: 'preserved' }, xml: DOWNLOAD_XML }]) };
+  const nextpyme = { getInvoiceXmlByCufe: jest.fn() };
+  const service = new PurchasesService(db as never, nextpyme as never);
+  jest.spyOn(service, 'account').mockResolvedValue({} as never);
+  const result = await service.document('company', 'doc', false);
+  expect(result.xml).toBeNull();
+  expect(result.detail.marker).toBe('preserved');
+  expect(result.detail.items[0].taxes).toEqual([{ type: 'IVA', dianTaxCode: '01', percentage: 19, amount: 38 }]);
+  expect(nextpyme.getInvoiceXmlByCufe).not.toHaveBeenCalled();
+  expect(db.query).toHaveBeenCalledTimes(1);
 });

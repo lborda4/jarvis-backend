@@ -20,7 +20,7 @@ export class AdvisorPayoutsService {
   private pending(manager: EntityManager, id: string, lock = false): Promise<PendingSale[]> {
     return manager.query(`SELECT sale.id, sale.commission_cop::text AS amount FROM advisor_sales sale
       WHERE sale.advisor_id = $1 AND sale.activation = 'APPLIED' AND sale.paid_at IS NOT NULL
-      AND sale.commission_cop > 0 AND NOT EXISTS (SELECT 1 FROM advisor_commission_payout_items item WHERE item.sale_id = sale.id)
+      AND sale.commission_cancelled_at IS NULL AND sale.commission_cop > 0 AND NOT EXISTS (SELECT 1 FROM advisor_commission_payout_items item WHERE item.sale_id = sale.id)
       ORDER BY sale.id ${lock ? 'FOR UPDATE OF sale' : ''}`, [id]);
   }
 
@@ -33,7 +33,7 @@ export class AdvisorPayoutsService {
       COALESCE(SUM(item.amount_cop), 0)::text AS paid,
       COALESCE(SUM(sale.commission_cop) FILTER (WHERE item.sale_id IS NULL), 0)::text AS pending
       FROM advisor_sales sale LEFT JOIN advisor_commission_payout_items item ON item.sale_id = sale.id
-      WHERE sale.advisor_id = $1 AND (item.sale_id IS NOT NULL OR (sale.activation = 'APPLIED' AND sale.paid_at IS NOT NULL))`, [id, month.start, month.end]);
+      WHERE sale.advisor_id = $1 AND (item.sale_id IS NOT NULL OR (sale.activation = 'APPLIED' AND sale.paid_at IS NOT NULL AND sale.commission_cancelled_at IS NULL))`, [id, month.start, month.end]);
     const history = await manager.query(`SELECT payout.id, payout.amount_cop::text AS "amountCop", payout.created_at AS "paidAt",
       actor.name AS "paidByName", (SELECT COUNT(*)::int FROM advisor_commission_payout_items item WHERE item.payout_id = payout.id) AS "salesCount"
       FROM advisor_commission_payouts payout JOIN users actor ON actor.id = payout.paid_by

@@ -34,5 +34,6 @@ export class AdvisorSale {
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt: Date;
   @Column({ name: 'renewal_request', type: 'jsonb', nullable: true }) renewalRequest: AdvisorRenewalRequest | null;
   @Column({ name: 'paid_at', type: 'timestamptz', nullable: true }) paidAt: Date | null;
+  @Column({ name: 'commission_cancelled_at', type: 'timestamptz', nullable: true }) commissionCancelledAt: Date | null;
   @Column({ name: 'paid_by', type: 'uuid', nullable: true }) paidBy: string | null;
 }

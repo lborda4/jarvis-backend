@@ -1,4 +1,5 @@
 import { of } from 'rxjs';
+import { Logger } from '@nestjs/common';
 import { SiigoHttpClient } from './siigo-http.client';
 
 function buildHttpServiceMock(responses: Array<{ status: number; data: unknown }>) {
@@ -41,7 +42,63 @@ describe('SiigoHttpClient', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+    jest.restoreAllMocks();
   });
+
+  it('oculta la clave y el token en logs sin modificar la autenticación', async () => {
+    const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
+    const payload = { username: 'api@example.com', access_key: 'secret-api-key' };
+    const response = { access_token: 'secret-issued-token', expires_in: 86400 };
+    const httpService = buildHttpServiceMock([{ status: 200, data: response }]);
+    const client = new SiigoHttpClient(httpService as any);
+
+    await expect(client.authenticate(payload)).resolves.toEqual(response);
+    expect(httpService.request).toHaveBeenCalledWith(
+      expect.objectContaining({ data: payload }),
+    );
+    const logs = JSON.stringify(debug.mock.calls);
+    expect(logs).toContain('[REDACTED]');
+    expect(logs).not.toContain(payload.access_key);
+    expect(logs).not.toContain(response.access_token);
+  });
+
+  it.each([false, true])(
+    'oculta secretos en errores y conserva el diagnóstico 401 (JSON textual: %s)',
+    async (asString) => {
+      const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const body = {
+        status: 401,
+        errors: [
+          { code: 'not_authorized', message: 'Incorrect username or password' },
+        ],
+        access_key: 'secret-echoed-key',
+      };
+      const httpService = buildHttpServiceMock([
+        { status: 401, data: asString ? JSON.stringify(body) : body },
+      ]);
+      const client = new SiigoHttpClient(httpService as any);
+
+      const failure = await client
+        .authenticate({
+          username: 'api@example.com',
+          access_key: 'secret-api-key',
+        })
+        .catch((caught: Error) => caught);
+
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toContain('401');
+      expect((failure as Error).message).toContain('not_authorized');
+      const diagnostics = JSON.stringify([
+        debug.mock.calls,
+        error.mock.calls,
+        (failure as Error).message,
+      ]);
+      expect(diagnostics).not.toContain('secret-api-key');
+      expect(diagnostics).not.toContain('secret-echoed-key');
+      expect(httpService.request).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('reintenta con backoff cuando SIIGO responde 429 y devuelve el resultado del intento que sí funciona', async () => {
     const httpService = buildHttpServiceMock([

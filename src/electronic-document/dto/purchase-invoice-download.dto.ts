@@ -19,7 +19,7 @@ export class PurchaseInvoiceDownloadPartyDto {
 
 export class PurchaseInvoiceDownloadItemDto {
   name?: string | null;
-  taxes?: Array<{ type: string; amount: number }>;
+  taxes?: PurchaseInvoiceDownloadTaxDto[];
   withholdings?: PurchaseInvoiceDownloadWithholdingDto[];
   unitCode?: string | null;
   incAmount?: number | null;
@@ -37,6 +37,8 @@ export class PurchaseInvoiceDownloadItemDto {
 }
 
 export class PurchaseInvoiceDownloadTaxDto {
+  dianTaxCode?: string;
+  percentage?: number | null;
   type: string;
   amount: number;
 }

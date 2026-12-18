@@ -56,3 +56,11 @@ it('does not expose a global advisor balance on global or company-specific repor
   expect(await f.service.report('2026-11', 'advisor', 'company')).not.toHaveProperty('pendingCommissionCop');
   expect(AdvisorPayoutsService.prototype.summary).not.toHaveBeenCalled();
 });
+
+it('omits cancelled commissions from the report and blocks payment on a stale sale', async () => {
+  const f = setup(); await f.service.report('2026-12', 'advisor');
+  expect(f.query.andWhere).toHaveBeenCalledWith('sale.commission_cancelled_at IS NULL');
+  f.sale.commissionCancelledAt = new Date();
+  await expect(f.service.registerPayment('sale', 'admin')).rejects.toThrow('cancelada');
+  expect(f.sales.save).not.toHaveBeenCalled();
+});

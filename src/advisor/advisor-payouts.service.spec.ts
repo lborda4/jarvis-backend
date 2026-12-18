@@ -55,3 +55,10 @@ it('snapshot is stable across row order and changes with the commission amount',
   expect(payoutSnapshot(rows)).toBe(payoutSnapshot([...rows].reverse()));
   expect(payoutSnapshot(rows)).not.toBe(payoutSnapshot([{ id: 'b', amount: '2.00' }, rows[1]]));
 });
+
+it('excludes cancelled commissions from both the available balance and the payout snapshot', async () => {
+  const f = fixture(); await f.service.summary('advisor');
+  const queries = f.query.mock.calls.map(([sql]) => sql);
+  expect(queries.find(sql => sql.includes('AS total,'))).toContain('sale.commission_cancelled_at IS NULL');
+  expect(queries.find(sql => sql.includes('SELECT sale.id,'))).toContain('sale.commission_cancelled_at IS NULL');
+});

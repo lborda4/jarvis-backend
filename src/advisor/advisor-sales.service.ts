@@ -15,7 +15,8 @@ export class AdvisorSalesService {
     const query = this.db.getRepository(AdvisorSale).createQueryBuilder('sale')
       .innerJoinAndSelect('sale.advisor', 'advisor').innerJoinAndSelect('advisor.user', 'user')
       .where('(sale.paid_at >= :start AND sale.paid_at < :end OR sale.paid_at IS NULL)', term)
-      .andWhere('sale.activation = :activation', { activation: 'APPLIED' });
+      .andWhere('sale.activation = :activation', { activation: 'APPLIED' })
+      .andWhere('sale.commission_cancelled_at IS NULL');
     if (advisorId) query.andWhere('sale.advisor_id = :advisorId', { advisorId });
     if (companyId) query.andWhere('sale.company_id = :companyId', { companyId });
     const rows = await query.orderBy('sale.created_at', 'DESC').getMany();
@@ -35,6 +36,7 @@ export class AdvisorSalesService {
   async registerPayment(id: string, adminUserId: string) {
     if (this.admin) {
       const sale = await this.db.getRepository(AdvisorSale).findOneBy({ id });
+      if (sale?.commissionCancelledAt) throw new ConflictException('La comisión fue cancelada al desvincular el cliente.');
       if (sale?.paidAt) return { message: 'Este pago ya estaba registrado. Se conservó su mes original.' };
       if (sale?.renewalRequest) return this.admin.approveAdvisorRenewal(sale, adminUserId);
     }
@@ -48,6 +50,7 @@ export class AdvisorSalesService {
       if (!company) throw new NotFoundException('Cliente no encontrado.');
       const sale = await repository.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!sale) throw new NotFoundException('Venta no encontrada.');
+      if (sale.commissionCancelledAt) throw new ConflictException('La comisión fue cancelada al desvincular el cliente.');
       if (sale.paidAt) return false;
       if (sale.activation !== 'APPLIED') throw new ConflictException('Primero debe confirmarse la activación de la recarga.');
       sale.paidAt = new Date(); sale.paidBy = adminUserId;

@@ -480,8 +480,26 @@ export class SiigoHttpClient {
       return '';
     }
 
+    // Redact credential fields before truncating request and response previews.
+    let parsedValue = value;
+    if (typeof value === 'string') {
+      try {
+        parsedValue = JSON.parse(value);
+      } catch {
+        // Non-JSON responses remain available for diagnosing provider errors.
+      }
+    }
+
     const serialized =
-      typeof value === 'string' ? value : JSON.stringify(value);
+      typeof parsedValue === 'string'
+        ? parsedValue
+        : JSON.stringify(parsedValue, (key, entry) =>
+            /^(access_?key|access_?token|refresh_?token|token|password|authorization)$/i.test(
+              key,
+            )
+              ? '[REDACTED]'
+              : entry,
+          );
 
     return serialized.length > LOG_BODY_PREVIEW_LIMIT
       ? `${serialized.slice(0, LOG_BODY_PREVIEW_LIMIT)}… (${serialized.length} chars)`

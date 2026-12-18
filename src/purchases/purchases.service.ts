@@ -125,9 +125,11 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
   }
   async document(companyId: string, id: string, includeXml = true) {
     await this.account(companyId);
-    const [row] = await this.db.query(`SELECT id,detail,${includeXml ? 'xml' : 'NULL::text AS xml'} FROM purchase_download_documents WHERE company_id=$1 AND id=$2`, [companyId, id]);
+    const [row] = await this.db.query(`SELECT id,detail,xml FROM purchase_download_documents WHERE company_id=$1 AND id=$2`, [companyId, id]);
     if (!row) throw new NotFoundException('No se encontró la compra en esta empresa.');
-    return row;
+    // Re-read saved XML so previous imports also expose tax codes and rates. No external request or quota consumption.
+    const parsed = mapInvoiceXmlToPurchaseInvoiceDownload(row.xml, row.id, row.detail.cufe);
+    return { ...row, detail: { ...row.detail, items: parsed.items, taxes: parsed.taxes }, xml: includeXml ? row.xml : null };
   }
   async tick() {
     if (this.busy) return false;

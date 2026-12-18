@@ -305,7 +305,7 @@ export function mapInvoiceXmlToPurchaseInvoiceDownload(
         .map((row) => ({ ...row, amount: null }));
       return {
         name: str(line, 'Item.Name'),
-        taxes: taxRows(line).map(t => ({ type: t.name, amount: t.amount })),
+        taxes: taxRows(line).map(t => ({ type: t.code === '01' ? 'IVA' : t.code === '04' ? 'INC' : t.name, dianTaxCode: t.code, percentage: t.percentage, amount: t.amount })),
         withholdings: [...lineWithholdings, ...inheritedWithholdings],
         description:
           list(at(line, 'Item.Description'))
@@ -338,6 +338,8 @@ export function mapInvoiceXmlToPurchaseInvoiceDownload(
       };
     }),
     taxes: taxes.map((t) => ({
+      dianTaxCode: t.code,
+      percentage: t.percentage,
       type:
         t.code === '01'
           ? 'IVA'
