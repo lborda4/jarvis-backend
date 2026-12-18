@@ -12,9 +12,9 @@ it('respeta fechas HTTP futuras y descarta fechas vencidas', () => {
   expect(nextpymeRetryAfterMs('Fri, 18 Dec 2026 11:59:00 GMT', now)).toBe(0);
 });
 
-it.each([404, 408, 429, 500, 502, 503, undefined])('conserva como reintentable el error HTTP %s', status => {
+it.each([402, 404, 408, 429, 500, 502, 503, undefined])('conserva como reintentable el error HTTP %s', status => {
   expect(new NextPymeXmlDownloadError('Fallo', status).retryable).toBe(true);
 });
-it.each([400, 401, 402, 403, 422])('no repite errores de configuración HTTP %s', status => {
+it.each([400, 401, 403, 422])('no repite errores de configuración HTTP %s', status => {
   expect(new NextPymeXmlDownloadError('Fallo', status).retryable).toBe(false);
 });

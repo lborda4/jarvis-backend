@@ -19,7 +19,7 @@ export function validatePurchaseOwnership(detail: { cufe: string; buyer: { docum
 }
 
 type JobRow = { rowIndex: number; cufe: string; issuerName: string; errors: string[]; group?: PurchaseDownloadGroup; status?: string; error?: string; documentId?: string; attempts?: number; nextAttemptAt?: string };
-const MAX_PURCHASE_ATTEMPTS = 5;
+const MAX_PURCHASE_RETRY_DELAY_MS = 5 * 60 * 1000;
 @Injectable()
 export class PurchasesService implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setTimeout>;
@@ -246,7 +246,18 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
               deferForMs = permit.retryAfterMs;
               break;
             }
-            const xml = await this.nextpyme.getInvoiceXmlByCufe(row.cufe, account.next_pyme_token);
+            let xml: string;
+            try {
+              xml = await this.nextpyme.getInvoiceXmlByCufe(row.cufe, account.next_pyme_token);
+            } catch (error) {
+              // Publish provider cooldown before releasing the shared request slot.
+              if (error instanceof NextPymeXmlDownloadError && error.upstreamStatus === 429) {
+                await this.requestLimiter.coolDown(Math.max(60000, error.retryAfterMs));
+              }
+              throw error;
+            } finally {
+              await this.requestLimiter.release(permit.leaseId!);
+            }
             if (/<!DOCTYPE|<!ENTITY/i.test(xml) || Buffer.byteLength(xml) > 10 * 1024 * 1024) throw new BadRequestException('El XML recibido no es válido.');
             const id = randomUUID(), detail = { ...mapInvoiceXmlToPurchaseInvoiceDownload(xml, id, row.cufe), downloadGroup: row.group ?? null };
             validatePurchaseOwnership(detail, account.nit, row.cufe);
@@ -272,9 +283,9 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
         } catch (error) {
           const providerError = error instanceof NextPymeXmlDownloadError ? error : null;
           const retryable = providerError ? providerError.retryable : !(error instanceof ForbiddenException || error instanceof BadRequestException || error instanceof ServiceUnavailableException);
-          const retryDelayMs = Math.max(Math.min(60000, 5000 * 3 ** (row.attempts - 1)), providerError?.retryAfterMs ?? 0, providerError?.upstreamStatus === 429 ? 60000 : 0);
-          if (providerError?.upstreamStatus === 429) await this.requestLimiter.coolDown(retryDelayMs);
-          row.status = retryable && row.attempts < MAX_PURCHASE_ATTEMPTS ? 'RETRY' : 'ERROR';
+          const retryDelayMs = Math.max(Math.min(MAX_PURCHASE_RETRY_DELAY_MS, 5000 * 3 ** Math.min(4, row.attempts - 1)), providerError?.retryAfterMs ?? 0, providerError?.upstreamStatus === 429 ? 60000 : 0);
+          // Transient failures stay in the durable queue until they succeed.
+          row.status = retryable ? 'RETRY' : 'ERROR';
           row.error = error instanceof ForbiddenException || error instanceof BadRequestException ? error.message
             : providerError?.upstreamStatus === 401 || providerError?.upstreamStatus === 403 ? 'NextPyme rechazó el token de la empresa. Solicita a administración que revise la configuración.'
             : row.status === 'RETRY' ? 'Consulta pendiente. Se reintentará automáticamente al terminar el recorrido del archivo.'

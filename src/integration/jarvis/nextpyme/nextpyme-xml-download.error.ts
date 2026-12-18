@@ -6,7 +6,7 @@ export class NextPymeXmlDownloadError extends BadGatewayException {
   }
 
   get retryable(): boolean {
-    return this.upstreamStatus === undefined || this.upstreamStatus === 404 ||
+    return this.upstreamStatus === undefined || this.upstreamStatus === 402 || this.upstreamStatus === 404 ||
       this.upstreamStatus === 408 || this.upstreamStatus === 429 || this.upstreamStatus >= 500;
   }
 }

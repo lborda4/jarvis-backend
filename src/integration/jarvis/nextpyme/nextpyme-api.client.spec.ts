@@ -818,6 +818,14 @@ describe('NextPymeApiClient.listResolutions', () => {
 });
 
 describe('NextPymeApiClient.getInvoiceXmlByCufe', () => {
+  it('conserva el 402 como reintentable por registro sin deducir un bloqueo del plan', async () => {
+    const { client, httpService } = buildClient();
+    httpService.request.mockReturnValue(of({ status: 402, data: { success: false, message: 'Ha alcanzado el limite de consultas de su plan, por favor contacte a su administrador.' } }));
+    await expect(client.getInvoiceXmlByCufe('cufe', 'company-token')).rejects.toMatchObject({
+      upstreamStatus: 402, retryable: true,
+      message: expect.stringContaining('HTTP 402'),
+    });
+  });
   it('conserva el estado 429 y la espera del proveedor para la cola de reintentos', async () => {
     const { client, httpService } = buildClient();
     httpService.request.mockReturnValue(of({ status: 429, data: {}, headers: { 'retry-after': '120' } }));

@@ -226,7 +226,7 @@ it.each([undefined, 'EMITIDO', 'RECIBIDO'])('stores new XML with optional source
   const cufe = 'a'.repeat(96);
   const row = { rowIndex: 1, cufe, issuerName: '', errors: [], group };
   const query = jest.fn(async (sql: string, _args?: unknown[]) => {
-    if (sql.includes('purchase_download_request_limits')) return [{ allowed: true, retryAfterMs: 0 }];
+    if (sql.includes('WITH acquired')) return [{ allowed: true, retryAfterMs: 0, leaseId: 'request-lease' }];
     if (sql.includes('WITH candidate')) return [{ id: 'job', company_id: 'company', rows: [row] }];
     if (sql.includes('WITH changed')) return [{ id: 'job' }];
     return [];

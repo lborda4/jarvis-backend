@@ -7,7 +7,7 @@ const cufes = ['a', 'b', 'c'].map(letter => letter.repeat(96));
 const newRows = (values = cufes) => values.map((cufe, rowIndex) => ({ rowIndex: rowIndex + 1, cufe, issuerName: '', errors: [] }));
 
 function queue(rows: any[], fetch: (cufe: string) => Promise<string>) {
-  const state = { rows, status: 'PENDING', nextRunAt: Date.now(), lease: '', nextRequestAt: Date.now(), saves: 0, dates: [] as number[], calls: [] as string[] };
+  const state = { rows, status: 'PENDING', nextRunAt: Date.now(), lease: '', nextRequestAt: Date.now(), requestLease: '', requestLeaseExpiresAt: 0, saves: 0, dates: [] as number[], calls: [] as string[] };
   const documents = new Map<string, string>();
   const query = jest.fn(async (sql: string, args: any[] = []): Promise<any[]> => {
     if (sql.includes('WITH candidate')) {
@@ -16,9 +16,15 @@ function queue(rows: any[], fetch: (cufe: string) => Promise<string>) {
       return [{ id: 'job', company_id: 'company', rows: structuredClone(state.rows) }];
     }
     if (sql.includes('WITH acquired')) {
-      const allowed = Date.now() >= state.nextRequestAt;
-      if (allowed) state.nextRequestAt = Date.now() + args[0];
-      return [{ allowed, retryAfterMs: Math.max(1, state.nextRequestAt - Date.now()) }];
+      const allowed = Date.now() >= state.nextRequestAt && (!state.requestLease || state.requestLeaseExpiresAt <= Date.now());
+      if (allowed) {
+        state.nextRequestAt = Date.now() + args[0]; state.requestLease = args[1]; state.requestLeaseExpiresAt = Date.now() + 60000;
+      }
+      return [{ allowed, leaseId: allowed ? args[1] : null, retryAfterMs: Math.max(1, state.nextRequestAt - Date.now(), !allowed && state.requestLease ? 1000 : 0) }];
+    }
+    if (sql.includes('SET lease_id=NULL')) {
+      if (args[0] === state.requestLease) state.requestLease = '';
+      return [];
     }
     if (sql.includes('UPDATE purchase_download_request_limits')) {
       state.nextRequestAt = Math.max(state.nextRequestAt, Date.now() + args[0]); return [];
@@ -71,7 +77,74 @@ it('espacia las consultas y procesa todos los CUFEs del Excel', async () => {
   expect(batch.state.rows.every(row => row.status === 'IMPORTED')).toBe(true);
   expect(batch.state.saves).toBe(3);
   expect(batch.state.calls).toEqual(cufes);
-  for (let i = 1; i < batch.state.dates.length; i++) expect(batch.state.dates[i] - batch.state.dates[i - 1]).toBeGreaterThanOrEqual(610);
+  for (let i = 1; i < batch.state.dates.length; i++) expect(batch.state.dates[i] - batch.state.dates[i - 1]).toBeGreaterThanOrEqual(300);
+});
+
+it('continúa tras un 402 y vuelve a consultar ese CUFE al final de la cola', async () => {
+  let failed = false;
+  const batch = queue(newRows(), async cufe => {
+    if (!failed) { failed = true; throw new NextPymeXmlDownloadError('Ha alcanzado el limite de consultas de su plan', 402); }
+    return xml(cufe);
+  });
+  await batch.drain(batch.makeService());
+  expect(batch.state.calls).toEqual([...cufes, cufes[0]]);
+  expect(batch.state.rows.every(row => row.status === 'IMPORTED')).toBe(true);
+  expect(batch.state.saves).toBe(3);
+});
+
+it('reintenta los 402 por registro sin bloquear los éxitos del resto del archivo', async () => {
+  let attempts = 0;
+  const batch = queue(newRows(), async cufe => {
+    if (cufe === cufes[1] && attempts++ < 2) throw new NextPymeXmlDownloadError('Límite', 402);
+    return xml(cufe);
+  });
+  await batch.drain(batch.makeService());
+  expect(batch.state.calls).toEqual([...cufes, cufes[1], cufes[1]]);
+  expect(batch.state.rows[1]).toMatchObject({ status: 'IMPORTED', attempts: 3 });
+  expect(batch.state.saves).toBe(3);
+});
+
+it('mantiene un 402 en espera sin afectar los éxitos y lo vuelve a consultar hasta recuperarlo', async () => {
+  let blocked = true;
+  const batch = queue(newRows(), async cufe => {
+    if (blocked && cufe === cufes[0]) throw new NextPymeXmlDownloadError('Otro rechazo', 402);
+    return xml(cufe);
+  });
+  const service = batch.makeService();
+  while (batch.state.rows[0].attempts !== 5) {
+    jest.setSystemTime(Math.max(Date.now(), batch.state.nextRunAt));
+    await service.tick();
+  }
+  expect(batch.state.calls.slice(0, 3)).toEqual(cufes);
+  expect(batch.state.calls.filter(cufe => cufe === cufes[0])).toHaveLength(5);
+  expect(batch.state.rows[0].status).toBe('RETRY');
+  expect(batch.state.saves).toBe(2);
+  blocked = false;
+  await batch.drain(service);
+  expect(batch.state.saves).toBe(3);
+  expect(batch.state.rows[0]).toMatchObject({ status: 'IMPORTED', attempts: 6 });
+});
+
+it('espera a que termine la respuesta anterior antes de iniciar la siguiente', async () => {
+  let started!: () => void;
+  let finish!: (value: string) => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const response = new Promise<string>(resolve => { finish = resolve; });
+  let first = true;
+  const batch = queue(newRows(), async cufe => {
+    if (first) { first = false; started(); return response; }
+    return xml(cufe);
+  });
+  const service = batch.makeService();
+  const tick = service.tick();
+  await entered;
+  jest.setSystemTime(Date.now() + 2000);
+  expect(batch.api.getInvoiceXmlByCufe).toHaveBeenCalledTimes(1);
+  finish(await xml(cufes[0]));
+  await tick;
+  await batch.drain(service);
+  expect(batch.state.calls).toEqual(cufes);
+  expect(batch.state.saves).toBe(3);
 });
 
 it('reintenta al final de la primera pasada y no duplica documentos ya cargados', async () => {
@@ -115,12 +188,24 @@ it('recupera las esperas, intentos y documentos guardados tras reiniciar el work
   expect(batch.state.saves).toBe(3);
 });
 
-it('termina con un motivo explícito si un proveedor sigue fallando después de cinco intentos', async () => {
-  const batch = queue(newRows([cufes[0]]), async () => { throw new NextPymeXmlDownloadError('Temporal', 500); });
-  await batch.drain(batch.makeService());
+it('conserva los fallos temporales después de cinco intentos con espera acotada y recuperación automática', async () => {
+  let failed = true;
+  const batch = queue(newRows([cufes[0]]), async cufe => {
+    if (failed) throw new NextPymeXmlDownloadError('Temporal', 500);
+    return xml(cufe);
+  });
+  const service = batch.makeService();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    jest.setSystemTime(Math.max(Date.now(), batch.state.nextRunAt));
+    await service.tick();
+  }
   expect(batch.api.getInvoiceXmlByCufe).toHaveBeenCalledTimes(5);
-  expect(batch.state.rows[0]).toMatchObject({ status: 'ERROR', attempts: 5 });
-  expect(batch.state.rows[0].error).toContain('5 intento');
+  expect(batch.state.rows[0]).toMatchObject({ status: 'RETRY', attempts: 5 });
+  expect(batch.state.status).toBe('PENDING');
+  expect(batch.state.nextRunAt - Date.now()).toBe(300000);
+  failed = false;
+  await batch.drain(service);
+  expect(batch.state.rows[0]).toMatchObject({ status: 'IMPORTED', attempts: 6 });
 });
 
 it('no repite rechazos de credenciales ni importa XML de otra empresa', async () => {
