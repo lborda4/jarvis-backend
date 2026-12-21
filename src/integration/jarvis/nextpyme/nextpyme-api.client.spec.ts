@@ -1187,3 +1187,21 @@ describe('NextPymeApiClient.getPurchaseInvoiceDataByCufe', () => {
     await expect(client.getPurchaseInvoiceDataByCufe('cufe', 'company-token')).rejects.toThrow('No se pudieron consultar');
   });
 });
+
+describe('documentos que no son factura electrónica de venta', () => {
+  it.each([200, 400, 422])('clasifica la respuesta HTTP %s sin reintentar', async status => {
+    const { client, httpService } = buildClient();
+    httpService.request.mockReturnValue(of({ status, data: { success: false, message: 'Este QR o CUFE no corresponde a una FACTURA ELECTRONICA DE VENTA.' } }));
+    await expect(client.getPurchaseInvoiceDataByCufe('cufe', 'token')).rejects.toMatchObject({ retryable: false, message: 'Este CUFE no es una factura electrónica de venta.' });
+    expect(httpService.request).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('respuesta real de documento distinto de factura con preposición repetida', () => {
+  it.each([200, 400, 422])('conserva el motivo del proveedor en HTTP %s', async status => {
+    const { client, httpService } = buildClient();
+    httpService.request.mockReturnValue(of({ status, data: { success: false, message: 'Este QR o CUFE no corresponde a a una FACTURA ELECTRONICA DE VENTA.' } }));
+    await expect(client.getPurchaseInvoiceDataByCufe('cufe', 'token')).rejects.toMatchObject({ retryable: false, message: 'Este CUFE no es una factura electrónica de venta.' });
+    expect(httpService.request).toHaveBeenCalledTimes(1);
+  });
+});

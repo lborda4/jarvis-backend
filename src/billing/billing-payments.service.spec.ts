@@ -242,3 +242,14 @@ it('uses the original verifying administrator to settle a renewal on retries', a
   expect(f.admin.applyBillingRenewal).toHaveBeenCalledWith(f.order, 'admin');
   expect(f.admin.applyCompanyJarvisTopUp).not.toHaveBeenCalled();
 });
+
+it.each([undefined, '11111111-1111-4111-8111-111111111111'])('incluye soportes confirmados solo al consultar una empresa; company=%s', async companyId => {
+  const repository = { count: jest.fn(async (_options: any) => 1), find: jest.fn(async (_options: any) => []) };
+  const db = { getRepository: () => repository };
+  const service = new BillingPaymentsService(db as never, {} as never, {} as never);
+  await service.list('1', companyId);
+  const where = repository.count.mock.calls[0][0].where;
+  expect(where.status.value.includes('COMPLETED')).toBe(Boolean(companyId));
+  expect(where.companyId).toBe(companyId);
+  expect(repository.find).toHaveBeenCalledWith(expect.objectContaining({ where, take: 10 }));
+});

@@ -8,6 +8,7 @@ import { parseInvoiceRadianStatus, type InvoiceRadianStatus } from './nextpyme-r
 import { parseJarvisCertificateTerm, type JarvisCertificateTerm } from '../../../plan/jarvis-certificate-term';
 import { parseRadianEventResult, type RadianEventResult } from './nextpyme-radian-result';
 import { extractNextPymeInvoiceXml } from './nextpyme-invoice-xml.helper';
+import { NotSalesInvoiceError, isNotSalesInvoiceMessage } from './not-sales-invoice.error';
 import { NextPymeXmlDownloadError, nextpymeRetryAfterMs } from './nextpyme-xml-download.error';
 import { JarvisDianRejectionException } from '../helpers/jarvis-dian-rejection.exception';
 import { JarvisDocumentRejectionException } from '../helpers/jarvis-document-rejection.exception';
@@ -1264,6 +1265,8 @@ export class NextPymeApiClient {
         maxContentLength: 10 * 1024 * 1024, maxRedirects: 0, validateStatus: () => true,
       }));
       this.logger.log(`[return-invoice-data] cufe=${cufe.trim()} status=${response.status}`);
+      const message = (response.data as { message?: unknown } | null)?.message;
+      if (isNotSalesInvoiceMessage(message)) throw new NotSalesInvoiceError();
       if (response.status < 200 || response.status >= 300) {
         throw new NextPymeXmlDownloadError(`NextPyme no permitió consultar la factura (HTTP ${response.status}).`, response.status, nextpymeRetryAfterMs(response.headers?.['retry-after']));
       }

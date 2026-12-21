@@ -7,6 +7,7 @@ import { mapNextPymeJsonToPurchaseDownload } from '../electronic-document/mapper
 import { parsePurchaseDownloadExcel } from './purchase-download-excel';
 import type { PurchaseDownloadGroup } from './purchase-download-group';
 import { PurchaseNextpymeLimiter } from './purchase-nextpyme-limiter';
+import { NotSalesInvoiceError, isNotSalesInvoiceMessage, NOT_SALES_INVOICE_MESSAGE } from '../integration/jarvis/nextpyme/not-sales-invoice.error';
 import { NextPymeXmlDownloadError } from '../integration/jarvis/nextpyme/nextpyme-xml-download.error';
 
 
@@ -19,7 +20,7 @@ export function validatePurchaseOwnership(detail: { cufe: string; buyer: { docum
     throw new ForbiddenException('La factura no corresponde a un documento de esta empresa.');
 }
 
-type JobRow = { rowIndex: number; cufe: string; issuerName: string; errors: string[]; group?: PurchaseDownloadGroup; status?: string; error?: string; documentId?: string; attempts?: number; nextAttemptAt?: string };
+type JobRow = { rowIndex: number; cufe: string; issuerName: string; errors: string[]; group?: PurchaseDownloadGroup; status?: string; error?: string; documentId?: string; attempts?: number; nextAttemptAt?: string; retryable?: boolean };
 const MAX_PURCHASE_RETRIES = 3;
 const MAX_PURCHASE_ATTEMPTS = 1 + MAX_PURCHASE_RETRIES;
 const MAX_PURCHASE_RETRY_DELAY_MS = 5 * 60 * 1000;
@@ -175,8 +176,8 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
       if (!job) throw new NotFoundException('No se encontró esta importación en la empresa.');
       if (job.status !== 'DONE') throw new BadRequestException('Esta importación todavía no ha terminado.');
       const rows = job.rows as JobRow[];
-      if (!rows.some(row => row.status === 'ERROR')) throw new BadRequestException('Esta importación no tiene registros pendientes de reintentar.');
-      for (const row of rows) if (row.status === 'ERROR') {
+      if (!rows.some(row => row.status === 'ERROR' && row.retryable !== false && !isNotSalesInvoiceMessage(row.error))) throw new BadRequestException('Esta importación no tiene registros pendientes de reintentar.');
+      for (const row of rows) if (row.status === 'ERROR' && row.retryable !== false && !isNotSalesInvoiceMessage(row.error)) {
         delete row.status; delete row.error; delete row.nextAttemptAt; row.attempts = 0;
       }
       await manager.query(`UPDATE purchase_download_jobs SET status='PENDING',rows=$3::jsonb,next_run_at=now(),lease_id=NULL,updated_at=now()
@@ -254,6 +255,7 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
       const allRows = job.rows as JobRow[];
       // Apply the limit to durable retries left by older workers as well.
       for (const row of allRows) {
+        if (isNotSalesInvoiceMessage(row.error)) { row.status = 'ERROR'; row.retryable = false; row.error = NOT_SALES_INVOICE_MESSAGE; delete row.nextAttemptAt; }
         if (row.status === 'RETRY' && (row.attempts ?? 0) >= MAX_PURCHASE_ATTEMPTS) {
           row.status = 'ERROR';
           row.error = `Se agotaron los ${MAX_PURCHASE_RETRIES} reintentos automáticos. Puedes reintentar los pendientes manualmente.`;
@@ -317,7 +319,9 @@ export class PurchasesService implements OnModuleInit, OnModuleDestroy {
           const retryable = providerError ? providerError.retryable : !(error instanceof ForbiddenException || error instanceof BadRequestException || error instanceof ServiceUnavailableException);
           const retryDelayMs = Math.max(Math.min(MAX_PURCHASE_RETRY_DELAY_MS, 5000 * 3 ** Math.min(4, row.attempts - 1)), providerError?.retryAfterMs ?? 0, providerError?.upstreamStatus === 429 ? 60000 : 0);
           row.status = retryable && row.attempts < MAX_PURCHASE_ATTEMPTS ? 'RETRY' : 'ERROR';
-          row.error = error instanceof ForbiddenException || error instanceof BadRequestException ? error.message
+          if (error instanceof NotSalesInvoiceError) row.retryable = false;
+          else delete row.retryable;
+          row.error = error instanceof NotSalesInvoiceError ? NOT_SALES_INVOICE_MESSAGE : error instanceof ForbiddenException || error instanceof BadRequestException ? error.message
             : providerError?.upstreamStatus === 401 || providerError?.upstreamStatus === 403 ? 'NextPyme rechazó el token de la empresa. Solicita a administración que revise la configuración.'
             : row.status === 'RETRY' ? 'Consulta pendiente. Se reintentará automáticamente al terminar el recorrido del archivo.'
             : `No se pudieron obtener los datos de la factura después de ${row.attempts} intento(s)${providerError?.upstreamStatus ? ` (NextPyme HTTP ${providerError.upstreamStatus})` : ''}. Puedes reintentar los pendientes.`;

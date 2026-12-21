@@ -73,11 +73,38 @@ it('no permite sobrescribir una cuenta existente con otra contraseña', async ()
   expect(users.save).not.toHaveBeenCalled();
   expect(query.mock.calls.some(([sql]) => sql.includes('UPDATE company_registration_invitations'))).toBe(false);
 });
-it('no vincula una cuenta de asesor a una empresa desde un enlace de registro normal', async () => {
-  const { service, request, users, links } = setup();
-  users.findOne.mockResolvedValue({ id: 'advisor', role: UserRole.ADVISOR, active: true });
-  await expect(service.register(request)).rejects.toThrow('corresponde a un asesor');
+it.each([IntegrationProvider.JARVIS, IntegrationProvider.SIIGO])('vincula una cuenta comercial existente a la empresa %s conservando rol y contraseña', async provider => {
+  const { service, request, users, links, company, query } = setup(provider);
+  const advisor = { id: 'advisor', email: 'fixed@example.com', role: UserRole.ADVISOR, password: 'existing-hash', active: true };
+  users.findOne.mockResolvedValue(advisor);
+  await service.register(request);
+  expect(bcrypt.compare).toHaveBeenCalledWith(request.password, 'existing-hash');
+  expect(users.create).not.toHaveBeenCalled();
+  expect(users.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'advisor', role: UserRole.ADVISOR, password: 'existing-hash' }));
+  expect(links.save).toHaveBeenCalledWith({ userId: 'advisor', companyId: company.id });
+  expect((service as any).buildAuthResponse).toHaveBeenCalledWith(advisor, company);
+  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('UPDATE company_registration_invitations'), ['invite']);
+});
+it('rechaza la contraseña incorrecta del comercial sin consumir la invitación', async () => {
+  const { service, request, users, links, query } = setup();
+  users.findOne.mockResolvedValue({ id: 'advisor', role: UserRole.ADVISOR, password: 'existing-hash', active: true });
+  jest.mocked(bcrypt.compare).mockImplementationOnce(async () => false);
+  await expect(service.register(request)).rejects.toThrow('contraseña actual');
   expect(links.save).not.toHaveBeenCalled(); expect(users.save).not.toHaveBeenCalled();
+  expect(query.mock.calls.some(([sql]) => sql.includes('UPDATE company_registration_invitations'))).toBe(false);
+});
+it('no vincula una cuenta comercial inactiva', async () => {
+  const { service, request, users, links } = setup();
+  users.findOne.mockResolvedValue({ id: 'advisor', role: UserRole.ADVISOR, password: 'existing-hash', active: false });
+  await expect(service.register(request)).rejects.toThrow();
+  expect(links.save).not.toHaveBeenCalled(); expect(users.save).not.toHaveBeenCalled();
+});
+it('no duplica una empresa ya vinculada al comercial', async () => {
+  const { service, request, users, links } = setup();
+  users.findOne.mockResolvedValue({ id: 'advisor', role: UserRole.ADVISOR, password: 'existing-hash', active: true });
+  links.findOne.mockResolvedValue({ userId: 'advisor', companyId: 'company' });
+  await expect(service.register(request)).rejects.toThrow();
+  expect(links.save).not.toHaveBeenCalled();
 });
 it('la consulta previa no consume el enlace', async () => {
   const { service, request, invitations, query } = setup();

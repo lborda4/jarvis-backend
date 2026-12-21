@@ -77,7 +77,7 @@ function setup(used = 0) {
   };
 }
 
-it('muestra 300 antes del pago y guardar la configuraci처n confirma las dos compras, asigna 301 y conserva el cupo en 300', async () => {
+it('muestra 300 antes del pago y guardar la configuraci처n conserva las dos compras pendientes, asigna 301 y conserva el cupo en 300', async () => {
   const f = setup();
   expect(jarvisDocumentLimit(f.current())).toBe(300);
   expect(f.sales().every(sale => sale.paidAt === null)).toBe(true);
@@ -86,8 +86,8 @@ it('muestra 300 antes del pago y guardar la configuraci처n confirma las dos comp
   expect(f.nextPyme.assignDocumentPackage).toHaveBeenCalledWith({ user_identification_number: 901230858, absolut_documents: 301, absolut_start_plan_date: '2026-12-09 12:00:00' }, 'platform-token');
   expect(f.current().pendingInitialDocuments).toBe(0);
   expect(jarvisDocumentLimit(f.current())).toBe(300);
-  expect(f.sales().every(sale => sale.paidAt?.toISOString() === '2026-12-09T17:00:00.000Z' && sale.paidBy === 'user-1')).toBe(true);
-  expect(f.company().commercialActivity).toEqual([expect.objectContaining({ kind: 'PAYMENT', amountCop: 400000 })]);
+  expect(f.sales().every(sale => sale.paidAt === null && sale.paidBy === null)).toBe(true);
+  expect(f.company().commercialActivity).toEqual([]);
   expect(f.sales().map(sale => sale.commissionCop)).toEqual(['20000.00', '60000.00']);
 });
 
@@ -104,18 +104,18 @@ it('no duplica documentos, ventas ni pagos al guardar dos veces, incluso simult�
   await Promise.allSettled([f.service.complete('company', 'user-1'), f.service.complete('company', 'user-1')]);
   await f.service.complete('company', 'another-user');
   expect(f.nextPyme.assignDocumentPackage).toHaveBeenCalledTimes(1);
-  expect(f.paymentWrites).toHaveBeenCalledTimes(2);
+  expect(f.paymentWrites).not.toHaveBeenCalled();
   expect(f.sales()).toHaveLength(2);
-  expect(f.company().commercialActivity).toHaveLength(1);
-  expect(f.sales().every(sale => sale.paidBy === 'user-1')).toBe(true);
+  expect(f.company().commercialActivity).toHaveLength(0);
+  expect(f.sales().every(sale => sale.paidBy === null && sale.paidAt === null)).toBe(true);
 });
 
-it('recupera el registro comercial faltante de la recarga del pedido guardado y lo confirma una sola vez', async () => {
+it('recupera el registro comercial faltante de la recarga del pedido guardado sin confirmar su pago', async () => {
   const f = setup(); f.removeTopUpSale();
   await f.service.complete('company', 'user-1');
   expect(f.sales()).toHaveLength(2);
-  expect(f.sales().find(sale => sale.kind === 'TOP_UP')).toMatchObject({ productCode: 'documents_250', paidBy: 'user-1' });
-  expect(f.sales().find(sale => sale.kind === 'TOP_UP')?.paidAt?.toISOString()).toBe('2026-12-09T17:00:00.000Z');
+  expect(f.sales().find(sale => sale.kind === 'TOP_UP')).toMatchObject({ productCode: 'documents_250', paidBy: null, paidAt: null });
+  expect(f.paymentWrites).not.toHaveBeenCalled();
   expect(f.nextPyme.assignDocumentPackage).toHaveBeenCalledWith(expect.objectContaining({ absolut_documents: 301 }), 'platform-token');
 });
 
@@ -160,4 +160,15 @@ it('no marca como pagado el pedido de otro ciclo al guardar la configuraci처n de
   await f.service.complete('company', 'user-1');
   expect(f.paymentWrites).not.toHaveBeenCalled();
   expect(f.company().commercialActivity).toHaveLength(0);
+});
+
+ it('conserva un pago confirmado previamente por admin al guardar la configuraci처n', async () => {
+  const f = setup();
+  const paidAt = new Date('2026-12-08T17:00:00Z');
+  f.sales()[0].paidAt = paidAt; f.sales()[0].paidBy = 'admin';
+  await f.service.complete('company', 'advisor');
+  expect(f.sales()[0]).toMatchObject({ paidAt, paidBy: 'admin' });
+  expect(f.sales()[1]).toMatchObject({ paidAt: null, paidBy: null });
+  expect(f.paymentWrites).not.toHaveBeenCalled();
+  expect(f.company().commercialActivity).toEqual([]);
 });

@@ -46,6 +46,7 @@ export class BillingPaymentsService {
         'PAID_PENDING_APPROVAL',
         'ACTIVATING',
         'FAILED',
+        ...(companyId ? ['COMPLETED'] : []),
       ]),
     };
     const total = await repository.count({ where }),

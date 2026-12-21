@@ -1,4 +1,5 @@
 import { InvoiceAssistantModule } from './invoice-assistant/invoice-assistant.module';
+import { ExternalInvoiceApiModule } from './external-invoice-api/external-invoice-api.module';
 import { BillingModule } from './billing/billing.module';
 import './polyfills/crypto-global';
 import { PurchasesModule } from './purchases/purchases.module';
@@ -26,6 +27,7 @@ import { QuotationsModule } from './quotations/quotations.module';
 
 @Module({
   imports: [
+    ExternalInvoiceApiModule,
     PurchasesModule,
     AppConfigModule,
     InvoiceAssistantModule,

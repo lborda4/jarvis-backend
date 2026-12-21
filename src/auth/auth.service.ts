@@ -126,7 +126,6 @@ export class AuthService {
         // Serialize account creation when different company invitations target the same email.
         await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`registration:${email}`]);
         const existingUser = await usersRepository.findOne({ where: { email } });
-        if (existingUser?.role === UserRole.ADVISOR) throw new ConflictException('Este correo corresponde a un asesor. Usa otro correo para el acceso de la empresa.');
         if (existingUser && (!existingUser.active || !await bcrypt.compare(password, existingUser.password)))
           throw new ConflictException('Ya existe una cuenta con este correo. Usa su contraseña actual para vincular esta empresa.');
         const passwordHash = existingUser?.password ?? await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);

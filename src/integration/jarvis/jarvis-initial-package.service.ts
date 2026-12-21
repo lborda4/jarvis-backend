@@ -3,7 +3,6 @@ import { DataSource } from 'typeorm';
 import { AdvisorSale } from '../../advisor/advisor-sale.entity';
 import { recordAdvisorSale } from '../../advisor/advisor-commission';
 import { applyJarvisTopUp } from '../../admin/apply-jarvis-top-up';
-import { commercialActivity } from '../../admin/commercial-activity';
 import { Company } from '../../company/entities/company.entity';
 import { Plan } from '../../plan/entities/plan.entity';
 import { PlanSubscriptionService } from '../../plan/plan-subscription.service';
@@ -11,7 +10,7 @@ import { Integration } from '../entities/integration.entity';
 import { IntegrationProvider } from '../enums/integration-provider.enum';
 import { NextPymeApiClient } from './nextpyme/nextpyme-api.client';
 
-/** Saving initial setup confirms the initial order; external allocation is idempotent per cycle. */
+/** Initial setup allocates documents idempotently; payment requires a separate admin confirmation. */
 @Injectable()
 export class JarvisInitialPackageService {
   constructor(private readonly db: DataSource, @Inject(forwardRef(() => PlanSubscriptionService)) private readonly subscriptions: PlanSubscriptionService,
@@ -31,20 +30,10 @@ export class JarvisInitialPackageService {
         const sales = manager.getRepository(AdvisorSale);
         const original = await sales.find({ where: { companyId, advisorId: company.advisorId, provider: 'JARVIS', operationKey: 'initial-JARVIS' } });
         const initialPlan = original.find(sale => sale.kind === 'PLAN' && sale.productCode === plan.code);
-        // Never mark an old initial order paid while configuring a later renewal.
+        // Only restore missing initial sale items for this cycle; setup never confirms payment.
         if (initialPlan && integration.jarvisDocumentCycle && Math.abs(initialPlan.createdAt.getTime() - Date.parse(integration.jarvisDocumentCycle.startedAt)) <= 5000) {
           if (!userId?.trim()) throw new BadRequestException('No se pudo identificar quién confirma la configuración inicial.');
           await recordAdvisorSale(manager, company, plan, 'initial-JARVIS', { topUps: integration.commercialTopUps ?? [] });
-          const order = await sales.find({ where: { companyId, advisorId: company.advisorId, provider: 'JARVIS', operationKey: 'initial-JARVIS' } });
-          const unpaid = order.filter(sale => !sale.paidAt);
-          if (unpaid.length) {
-            const paidAt = new Date();
-            for (const sale of unpaid) { sale.paidAt = paidAt; sale.paidBy = userId; await sales.save(sale); }
-            company.commercialActivity = [...(company.commercialActivity ?? []), commercialActivity({ kind: 'PAYMENT',
-              amountCop: unpaid.reduce((sum, sale) => sum + Math.round(Number(sale.priceCop) * 100), 0) / 100,
-              planName: unpaid.map(sale => sale.productName).join(' + '), provider: 'JARVIS' })];
-            await companies.save(company);
-          }
         }
       }
       if (!(integration.pendingInitialDocuments > 0)) return null;

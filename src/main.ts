@@ -4,6 +4,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { configureBodyParsers } from './common/body-parsers';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { ExternalInvoiceApiModule } from './external-invoice-api/external-invoice-api.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { AppConfiguration } from './config/configuration';
 import { SocketIoAdapter } from './realtime/socket-io.adapter';
@@ -47,6 +48,15 @@ async function bootstrap() {
   );
 
   SwaggerModule.setup('docs', app, swaggerDocument);
+
+  const externalApiConfig = new DocumentBuilder()
+    .setTitle('Jarvis Invoice API')
+    .setDescription('Consulta de facturas electrónicas por CUFE. Uso de servidor a servidor con claves independientes por empresa.')
+    .setVersion('1.0')
+    .addApiKey({ type: 'apiKey', in: 'header', name: 'X-API-Key' }, 'jarvisApiKey')
+    .build();
+  const externalApiDocument = SwaggerModule.createDocument(app, externalApiConfig, { include: [ExternalInvoiceApiModule] });
+  SwaggerModule.setup('external-api/docs', app, externalApiDocument);
 
   await app.listen(port);
 }

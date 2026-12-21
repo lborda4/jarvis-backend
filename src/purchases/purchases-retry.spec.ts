@@ -1,3 +1,4 @@
+import { NotSalesInvoiceError, NOT_SALES_INVOICE_MESSAGE } from '../integration/jarvis/nextpyme/not-sales-invoice.error';
 import { ForbiddenException } from '@nestjs/common';
 import { DOWNLOAD_JSON } from '../electronic-document/mappers/nextpyme-json-download.fixture';
 import type { NextPymeInvoiceQueryResult } from '../integration/jarvis/nextpyme/nextpyme-api.client';
@@ -255,4 +256,38 @@ it('no reintenta cuando el plan impide cargar nuevos documentos', async () => {
   const service = new PurchasesService({ transaction: jest.fn() } as never, {} as never);
   jest.spyOn(service, 'account').mockRejectedValue(new ForbiddenException('Plan vencido'));
   await expect(service.retryImport('company', 'job')).rejects.toThrow(ForbiddenException);
+});
+
+it('no reintenta un CUFE que no sea factura de venta y continúa con los demás', async () => {
+  const batch = queue(newRows(cufes.slice(0, 2)), async cufe => { if (cufe === cufes[0]) throw new NotSalesInvoiceError(); return jsonData(cufe); });
+  await batch.drain(batch.makeService());
+  expect(batch.state.calls).toEqual(cufes.slice(0, 2));
+  expect(batch.state.rows[0]).toMatchObject({ status: 'ERROR', retryable: false, attempts: 1, error: NOT_SALES_INVOICE_MESSAGE });
+  expect(batch.state.rows[1].status).toBe('IMPORTED');
+});
+it('el reintento manual omite CUFEs definitivos dentro de una importación mixta', async () => {
+  const permanent = { ...newRows()[0], status: 'ERROR', retryable: false, error: NOT_SALES_INVOICE_MESSAGE };
+  const rows = [permanent, { ...newRows()[1], status: 'ERROR', attempts: 4, error: 'Fallo temporal' }];
+  const query = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'job', status: 'DONE', rows }]).mockResolvedValueOnce([]);
+  const service = new PurchasesService({ transaction: async work => work({ query }) } as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({ next_pyme_token: 'token' } as never);
+  jest.spyOn(service as any, 'wakeWorker').mockImplementation(() => {});
+  await service.retryImport('company', 'job');
+  const stored = JSON.parse(query.mock.calls[3][1][2]);
+  expect(stored[0]).toEqual(permanent);
+  expect(stored[1].status).toBeUndefined();
+});
+it('rechaza reintentar una importación que solo tenga documentos definitivos', async () => {
+  const query = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'job', status: 'DONE', rows: [{ ...newRows()[0], status: 'ERROR', error: 'Este QR o CUFE no corresponde a una FACTURA ELECTRONICA DE VENTA.' }] }]);
+  const service = new PurchasesService({ transaction: async work => work({ query }) } as never, {} as never);
+  jest.spyOn(service, 'account').mockResolvedValue({ next_pyme_token: 'token' } as never);
+  await expect(service.retryImport('company', 'job')).rejects.toThrow('no tiene registros pendientes');
+  expect(query).toHaveBeenCalledTimes(3);
+});
+
+it('identifica un rechazo antiguo con a repetida y no vuelve a consultarlo', async () => {
+  const batch = queue([{ ...newRows()[0], status: 'RETRY', attempts: 1, error: 'Este QR o CUFE no corresponde a a una FACTURA ELECTRONICA DE VENTA.' }], jsonData);
+  await batch.drain(batch.makeService());
+  expect(batch.api.getPurchaseInvoiceDataByCufe).not.toHaveBeenCalled();
+  expect(batch.state.rows[0]).toMatchObject({ status: 'ERROR', retryable: false, error: NOT_SALES_INVOICE_MESSAGE });
 });
