@@ -46,7 +46,7 @@ function harness(noteType: 1 | 2 = 1) {
     if (sql.includes('SET next_note_number=next_note_number+1')) notesCounter++;
     return [];
   });
-  const api = { getPayrollIssuerConfiguration: jest.fn().mockResolvedValue({ identificationNumber: '900123456', payrollEnvironment: 1, payrollSoftwareConfigured: true, payrollPinConfigured: true }),
+  const api = { getPayrollIssuerConfiguration: jest.fn().mockResolvedValue({ identificationNumber: '900123456' }),
     payrollPlanInfo: jest.fn().mockResolvedValue({ docs_left_absolut: 100 }),
     payrollRequest: jest.fn().mockResolvedValue({ success: true, ResponseDian: { IsValid: 'true' }, cune: 'a'.repeat(96) }) };
   const catalogs = { requireCompanyToken: jest.fn().mockResolvedValue('private-company-token'),

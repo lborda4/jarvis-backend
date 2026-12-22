@@ -983,19 +983,19 @@ describe('lectura segura de configuración de nómina', () => {
   it('usa el token de la empresa y solo devuelve los indicadores necesarios', async () => {
     const { client, httpService } = buildClient();
     httpService.get.mockReturnValue(of({ status: 200, data: { success: true, data: {
-      identification_number: '900123456', payroll_type_environment_id: '1',
+      identification_number: '900123456',
       software: { identifier_payroll: 'payroll-software', pin_payroll: 'private-pin', pin: 'invoice-pin' },
       smtp: { mail_password: 'smtp-secret' },
     } } }));
     const result = await client.getPayrollIssuerConfiguration(' company-token ');
-    expect(result).toEqual({ identificationNumber: '900123456', payrollEnvironment: 1, payrollSoftwareConfigured: true, payrollPinConfigured: true });
+    expect(result).toEqual({ identificationNumber: '900123456' });
     expect(JSON.stringify(result)).not.toMatch(/private-pin|invoice-pin|smtp-secret/);
     expect(httpService.get).toHaveBeenCalledWith('https://nextpyme.example/config/company', expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer company-token' }) }));
   });
-  it('no confunde el software y el ambiente de facturación con los de nómina', async () => {
+  it('no requiere configuración adicional de nómina en NextPyme', async () => {
     const { client, httpService } = buildClient();
     httpService.get.mockReturnValue(of({ status: 200, data: { data: { identification_number: '900123456', type_environment_id: 1, software: { identifier: 'invoice-only', pin: 'invoice-pin' } } } }));
-    expect(await client.getPayrollIssuerConfiguration('company-token')).toMatchObject({ payrollEnvironment: null, payrollSoftwareConfigured: false, payrollPinConfigured: false });
+    expect(await client.getPayrollIssuerConfiguration('company-token')).toEqual({ identificationNumber: '900123456' });
   });
   it('rechaza errores de lectura sin exponer credenciales', async () => {
     const { client, httpService } = buildClient();

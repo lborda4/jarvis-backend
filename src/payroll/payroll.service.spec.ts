@@ -77,7 +77,7 @@ function build(overrides: any = {}) {
     manager: { query },
   };
   const api = {
-    getPayrollIssuerConfiguration: jest.fn().mockResolvedValue({ identificationNumber: '900123456', payrollEnvironment: 1, payrollSoftwareConfigured: true, payrollPinConfigured: true }),
+    getPayrollIssuerConfiguration: jest.fn().mockResolvedValue({ identificationNumber: '900123456' }),
     payrollPlanInfo: jest.fn().mockResolvedValue({ docs_left_absolut: 100 }),
     payrollRequest: jest.fn().mockResolvedValue({
       success: true,
@@ -687,17 +687,21 @@ it('sends both optional funds with code 9, preserving their entered amounts', as
 describe('configuración del emisor antes del envío', () => {
   it('detiene un token de otra empresa antes de consumir un consecutivo o llamar a emisión', async () => {
     const { service, api, query } = build();
-    api.getPayrollIssuerConfiguration.mockResolvedValue({ identificationNumber: '999999999', payrollEnvironment: 1, payrollSoftwareConfigured: true, payrollPinConfigured: true });
+    api.getPayrollIssuerConfiguration.mockResolvedValue({ identificationNumber: '999999999' });
     await expect(service.send(company, actor, 'document-a')).rejects.toThrow('NIT diferente');
     expect(api.payrollRequest).not.toHaveBeenCalled();
     expect(api.payrollPlanInfo).not.toHaveBeenCalled();
     expect(query.mock.calls.some(([sql]) => sql.includes('next_number=next_number+1'))).toBe(false);
   });
-  it('explica la falta del software específico de nómina', async () => {
+  it('envía con el token compartido sin exigir ambiente, ID ni PIN de nómina en NextPyme', async () => {
     const { service, api } = build();
-    api.getPayrollIssuerConfiguration.mockResolvedValue({ identificationNumber: '900123456', payrollEnvironment: 2, payrollSoftwareConfigured: false, payrollPinConfigured: false });
-    await expect(service.send(company, actor, 'document-a')).rejects.toThrow('ID y el PIN');
-    expect(api.payrollRequest).not.toHaveBeenCalled();
+    api.getPayrollIssuerConfiguration.mockResolvedValue({ identificationNumber: '900123456' });
+    await service.send(company, actor, 'document-a');
+    expect(api.payrollRequest).toHaveBeenCalledWith(
+      'payroll',
+      expect.objectContaining({ prefix: 'NI', consecutive: 1 }),
+      'private-token',
+    );
   });
 });
 

@@ -237,9 +237,7 @@ it('uses local catalogs, company configuration, quota, RADIAN and email response
   expect(
     await f.api.getPayrollIssuerConfiguration(SHARED_DEMO_TOKEN),
   ).toMatchObject({
-    payrollSoftwareConfigured: true,
-    payrollPinConfigured: true,
-    payrollEnvironment: 2,
+    identificationNumber: SHARED_DEMO_NIT,
   });
   expect(await f.api.payrollPlanInfo(SHARED_DEMO_TOKEN)).toMatchObject({
     data: { docs_left_absolut: 99999999 },

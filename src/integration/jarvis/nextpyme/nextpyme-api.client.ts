@@ -458,8 +458,7 @@ export class NextPymeApiClient {
     try {
       const response = await firstValueFrom(this.httpService.get<{
         success?: boolean;
-        data?: { identification_number?: unknown; payroll_type_environment_id?: unknown;
-          software?: { identifier_payroll?: unknown; pin_payroll?: unknown } };
+        data?: { identification_number?: unknown };
       }>(`${this.getBaseUrl()}/config/company`, {
         headers: this.buildAuthHeaders(token), timeout: 30000, validateStatus: () => true,
       }));
@@ -467,12 +466,8 @@ export class NextPymeApiClient {
         throw new Error('configuration unavailable');
       const data = response.data.data;
       const present = (value: unknown) => (typeof value === 'string' || typeof value === 'number') && String(value).trim().length > 0;
-      const environment = Number(data.payroll_type_environment_id);
       return {
         identificationNumber: present(data.identification_number) ? String(data.identification_number).trim() : null,
-        payrollEnvironment: [1, 2].includes(environment) ? environment : null,
-        payrollSoftwareConfigured: present(data.software?.identifier_payroll),
-        payrollPinConfigured: present(data.software?.pin_payroll),
       };
     } catch {
       throw new BadGatewayException('No fue posible verificar la configuración de nómina de la empresa en NextPyme. Intenta nuevamente.');
