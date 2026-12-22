@@ -980,6 +980,15 @@ describe('logs completos del envío de nómina a NextPyme', () => {
 });
 
 describe('lectura segura de configuración de nómina', () => {
+  it.each([1, 2, '1', '2'])('lee el ambiente propio de nomina (%s)', async environment => {
+    const { client, httpService } = buildClient();
+    httpService.get.mockReturnValue(of({ status: 200, data: { data: {
+      identification_number: '900123456', type_environment_id: 1, payroll_type_environment_id: environment,
+    } } }));
+    expect(await client.getPayrollIssuerConfiguration('company-token')).toEqual({
+      identificationNumber: '900123456', payrollEnvironment: Number(environment),
+    });
+  });
   it('usa el token de la empresa y solo devuelve los indicadores necesarios', async () => {
     const { client, httpService } = buildClient();
     httpService.get.mockReturnValue(of({ status: 200, data: { success: true, data: {

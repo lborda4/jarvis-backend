@@ -1,5 +1,6 @@
 export interface PayrollIssuerConfiguration {
   identificationNumber: string | null;
+  payrollEnvironment?: 1 | 2;
 }
 
 export function payrollIssuerErrors(localNit: string | null | undefined, issuer: PayrollIssuerConfiguration): string[] {

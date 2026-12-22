@@ -111,6 +111,15 @@ function build(overrides: any = {}) {
   return { service, db, query, api, plans };
 }
 describe('nómina: persistencia y transmisión', () => {
+  it.each(['DRAFT', 'PROCESSING', 'UNCERTAIN'])('no aplica una consulta anterior sobre un envio que cambio a %s', async status => {
+    const { service, query, api } = build({ status: 'UNCERTAIN', cune: 'a'.repeat(96) });
+    const original = query.getMockImplementation()!;
+    query.mockImplementation(async (sql: string) => sql.startsWith('SELECT status,cune')
+      ? [{ status, cune: status === 'UNCERTAIN' ? 'b'.repeat(96) : null }] : original(sql));
+    api.payrollStatus.mockResolvedValue({ ResponseDian: { IsValid: 'true' } });
+    await expect(service.refreshStatus(company, actor, 'document-a')).rejects.toThrow('mientras se consultaba');
+    expect(query.mock.calls.some(([sql]) => sql.startsWith('UPDATE jarvis_payroll_documents'))).toBe(false);
+  });
   it.each([false, undefined])('envía sin exigir el indicador enabled=%s', async enabled => {
     const { service, api, query } = build();
     const original = query.getMockImplementation()!;

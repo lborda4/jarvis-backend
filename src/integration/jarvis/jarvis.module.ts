@@ -1,3 +1,5 @@
+import { JarvisExchangeRateController } from './jarvis-exchange-rate.controller';
+import { JarvisExchangeRateService } from './jarvis-exchange-rate.service';
 import { JarvisInvoiceAttachmentLinksService } from './jarvis-invoice-attachment-links.service';
 import { SharedDemoTransport } from './nextpyme/shared-demo-transport';
 import { InvoiceAppearanceService } from './invoice-appearance.service';
@@ -58,8 +60,9 @@ import { JarvisTercerosRepository } from './repositories/jarvis-terceros.reposit
     forwardRef(() => ElectronicDocumentModule),
     TypeOrmModule.forFeature([JarvisRadianEvent, JarvisPaymentMethod, JarvisTercero, JarvisTax, JarvisSalesInvoice]),
   ],
-  controllers: [InvoiceAppearanceController, JarvisReportsController, JarvisController, JarvisSellersController, JarvisInvoiceDraftsController, JarvisInvoiceAttachmentsController, PayrollController, PayrollPayslipsController],
+  controllers: [JarvisExchangeRateController, InvoiceAppearanceController, JarvisReportsController, JarvisController, JarvisSellersController, JarvisInvoiceDraftsController, JarvisInvoiceAttachmentsController, PayrollController, PayrollPayslipsController],
   providers: [
+    JarvisExchangeRateService,
     JarvisInvoiceAttachmentLinksService,
     JarvisDraftNumberingService,
     SharedDemoTransport,

@@ -4,6 +4,7 @@ import { buildPayrollDeletionPayload, payrollAdjustmentState, payrollPredecessor
 import { duplicatePayrollNovelties } from './payroll-duplicate';
 import { payrollPayloadRequiredErrors } from './payroll-payload-required';
 import { payrollIssuerErrors } from './payroll-issuer';
+import { payrollHasOnlyTestSubmissions, payrollTransmissionEnvironment } from './payroll-transmission-environment';
 import { payrollSubmissionWorker } from './payroll-submission-worker';
 import { payrollDefaultLawDeductions, payrollRequiredDeductionErrors } from './payroll-required-deductions';
 import { consolidatePayrollMonth, monthlyRevisions, assertMonthlyRevisions } from './payroll-monthly';
@@ -464,6 +465,11 @@ export class PayrollService {
     const monthlyRows = monthlyIds.length ? await this.db.query(
       `SELECT d.id,d.status,d.cune,d.number,d.prefix,(SELECT jsonb_build_object('error',t.error,'validation',t.validation,'response',t.response) FROM jarvis_payroll_transmissions t WHERE t.company_id=$1 AND t.document_id=d.id ORDER BY t.created_at DESC LIMIT 1) AS "lastResult" FROM jarvis_payroll_documents d WHERE d.company_id=$1 AND d.id=ANY($2::uuid[])`, [company, monthlyIds]) : [];
     const monthlyById = new Map<string, any>(monthlyRows.map((row: any) => [row.id, row]));
+    const lastSubmissions = monthlyIds.length ? await this.db.query(
+      `SELECT DISTINCT ON (document_id) document_id AS "documentId",jsonb_build_object('jarvisPayrollEnvironment',request->'jarvisPayrollEnvironment') AS request,jsonb_build_object('payrollxml',response->'payrollxml') AS response
+       FROM jarvis_payroll_transmissions WHERE company_id=$1 AND document_id=ANY($2::uuid[])
+       AND request->>'type_document_id' IN ('9','10') AND NOT (COALESCE(request,'{}'::jsonb) ? 'supersededByProduction') ORDER BY document_id,created_at DESC`, [company, monthlyIds]) : [];
+    const testSubmissions = new Set(lastSubmissions.filter(row => payrollTransmissionEnvironment(row) === 2).map(row => row.documentId));
     const adjustmentPeriods = [...new Set(rows.flatMap((row: any) => row.state?.period ? [row.state.period] : []))];
     const adjustmentNotes = adjustmentPeriods.length ? await this.db.query(
       "SELECT id,original_id,status,state,number,prefix FROM jarvis_payroll_documents WHERE company_id=$1 AND original_id IS NOT NULL AND state->>'period'=ANY($2::text[]) ORDER BY created_at DESC", [company, adjustmentPeriods]) : [];
@@ -474,7 +480,7 @@ export class PayrollService {
       if (row.status === 'REJECTED' && payrollAlreadyProcessed(lastResult)) row.status = 'UNCERTAIN';
       const failed = ['REJECTED', 'UNCERTAIN'].includes(row.status);
       const messages = failed ? payrollSubmissionErrors(lastResult) : [];
-      return { ...row, ...(!row.originalId ? payrollAdjustmentProjection(monthly?.id ?? row.id, adjustmentNotes) : {}), sourceStatus, monthlySubmission: monthly ? { id: monthly.id, status: row.status, cune: monthly.cune ?? payrollCune(lastResult), number: monthly.number, prefix: monthly.prefix } : undefined, submissionErrors: !failed ? [] : messages.length ? messages : [row.status === 'UNCERTAIN'
+      return { ...row, ...(!row.originalId ? payrollAdjustmentProjection(monthly?.id ?? row.id, adjustmentNotes) : {}), sourceStatus, monthlySubmission: monthly ? { id: monthly.id, status: row.status, cune: monthly.cune ?? payrollCune(lastResult), number: monthly.number, prefix: monthly.prefix, testSubmission: testSubmissions.has(monthly.id) } : undefined, submissionErrors: !failed ? [] : messages.length ? messages : [row.status === 'UNCERTAIN'
         ? 'No se confirmó el envío. Verifica el resultado antes de reenviar.'
         : 'El envío no fue aceptado. Revisa los datos de la nómina.'] };
     });
@@ -515,14 +521,45 @@ export class PayrollService {
       'SELECT id,request,response,validation,error,created_at FROM jarvis_payroll_transmissions WHERE company_id=$1 AND document_id=$2 ORDER BY created_at DESC',
       [company, id],
     );
-    const duplicate = document.status === 'REJECTED' && payrollAlreadyProcessed(transmissions.map(t => ({ response: t.response, validation: t.validation, error: t.error })));
+    const active = transmissions.filter(t => !t.request?.supersededByProduction);
+    const duplicate = document.status === 'REJECTED' && payrollAlreadyProcessed(active.map(t => ({ response: t.response, validation: t.validation, error: t.error })));
     return {
       ...document,
       ...(duplicate ? { status: 'UNCERTAIN' } : {}),
-      ...((duplicate || document.status === 'UNCERTAIN') ? { cune: document.cune ?? payrollCune(transmissions) } : {}),
+      ...((duplicate || document.status === 'UNCERTAIN') ? { cune: document.cune ?? payrollCune(active) } : {}),
       transmissions,
-      files: transmissions.flatMap((t) => payrollFiles(t.response)),
+      files: active.flatMap((t) => payrollFiles(t.response)),
     };
+  }
+  async prepareProduction(company: string, actor: string, id: string) {
+    const token = await this.catalogs.requireCompanyToken(company);
+    const [issuer, companyRows] = await Promise.all([
+      this.api.getPayrollIssuerConfiguration(token), this.db.query('SELECT nit FROM companies WHERE id=$1', [company]),
+    ]);
+    const errors = payrollIssuerErrors(companyRows[0]?.nit, issuer);
+    if (errors.length) throw new BadRequestException(errors.join(' | '));
+    if (issuer.payrollEnvironment !== 1)
+      throw new BadRequestException('NextPyme no confirma producción para nómina electrónica. Revisa el ambiente de nómina; cambiar el de facturación no es suficiente.');
+    await this.db.transaction(async m => {
+      await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`payroll:${company}`]);
+      const [document] = await m.query('SELECT * FROM jarvis_payroll_documents WHERE company_id=$1 AND id=$2 FOR UPDATE', [company, id]);
+      if (!document) throw new NotFoundException('Nómina no encontrada.');
+      if (document.state?.productionPrepared && document.status === 'DRAFT') return;
+      if (document.original_id || !['UNCERTAIN', 'REJECTED'].includes(document.status))
+        throw new ConflictException('Solo se puede preparar un envío de pruebas rechazado o pendiente de confirmación.');
+      const transmissions = await m.query('SELECT request,response FROM jarvis_payroll_transmissions WHERE company_id=$1 AND document_id=$2 ORDER BY created_at', [company, id]);
+      if (!payrollHasOnlyTestSubmissions(transmissions))
+        throw new ConflictException('No se pudo comprobar que todos los intentos fueron de habilitación. Se conserva el bloqueo para evitar duplicar una nómina de producción.');
+      const [adjustment] = await m.query('SELECT id FROM jarvis_payroll_documents WHERE company_id=$1 AND original_id=$2 LIMIT 1', [company, id]);
+      if (adjustment) throw new ConflictException('Esta nómina tiene notas de ajuste; revisa su historial antes de cambiar el envío.');
+      const operation = randomUUID();
+      await m.query("UPDATE jarvis_payroll_transmissions SET request=COALESCE(request,'{}'::jsonb) || jsonb_build_object('supersededByProduction',$3::text) WHERE company_id=$1 AND document_id=$2 AND NOT (COALESCE(request,'{}'::jsonb) ? 'supersededByProduction')", [company, id, operation]);
+      await m.query("UPDATE jarvis_payroll_documents SET status='DRAFT',number=NULL,prefix=NULL,cune=NULL,sent_at=NULL,state=state || '{\"productionPrepared\":true}'::jsonb,updated_at=now() WHERE company_id=$1 AND id=$2", [company, id]);
+      await m.query('INSERT INTO jarvis_payroll_transmissions(id,company_id,document_id,request,completed_at) VALUES($1,$2,$3,$4,now())',
+        [operation, company, id, JSON.stringify({ operation: 'PREPARE_PRODUCTION', previousStatus: document.status, previousNumber: document.number, previousPrefix: document.prefix, previousCune: document.cune })]);
+      await this.audit(m, company, actor, 'PAYROLL_PREPARED_PRODUCTION', id);
+    });
+    return this.get(company, id);
   }
   async createPeriod(
     company: string,
@@ -765,6 +802,7 @@ export class PayrollService {
         'SELECT * FROM jarvis_payroll_documents WHERE company_id=$1 AND id=$2 FOR UPDATE',
         [company, id],
       );
+      if (existing?.state.productionPrepared) state.productionPrepared = true;
       if (existing?.state.monthlyConsolidation?.generated) throw new ConflictException('Corrige las quincenas de origen y vuelve a enviar desde el resumen mensual.');
       if (!state.originalId) {
         await this.assertMonthlyEditable(m, company, state.employeeId, state.period);
@@ -983,7 +1021,7 @@ export class PayrollService {
       // Idempotent: an accepted/in-flight monthly document is never transmitted twice.
       if (existing && ['ACCEPTED', 'PROCESSING', 'UNCERTAIN'].includes(existing.status)) return existing.id;
       if (existing?.status === 'REJECTED') {
-        const previous = await m.query('SELECT response,validation,error FROM jarvis_payroll_transmissions WHERE company_id=$1 AND document_id=$2 ORDER BY created_at DESC', [company, existing.id]);
+        const previous = await m.query("SELECT response,validation,error FROM jarvis_payroll_transmissions WHERE company_id=$1 AND document_id=$2 AND NOT (COALESCE(request,'{}'::jsonb) ? 'supersededByProduction') ORDER BY created_at DESC", [company, existing.id]);
         if (payrollAlreadyProcessed(previous)) return existing.id;
       }
       const sources = rows.filter((row: any) => !row.state.monthlyConsolidation?.generated);
@@ -1005,6 +1043,7 @@ export class PayrollService {
       const monthlyId = existing?.id ?? (fullMonth ? sources[0].id : randomUUID());
       const marker = { month, generated: monthlyId !== sources[0].id || sources.length > 1, revisions: monthlyRevisions(sources) };
       const state = { ...consolidated.state,
+        ...(existing?.state.productionPrepared ? { productionPrepared: true } : {}),
         ...(!marker.generated ? { payrollGroupId: sources[0].state.payrollGroupId, payrollName: sources[0].state.payrollName ?? consolidated.state.payrollName } : {}),
         monthlyConsolidation: marker };
       const [saved] = await m.query(
@@ -1097,6 +1136,8 @@ export class PayrollService {
           [company, id],
         );
         if (!d) throw new NotFoundException();
+        if (d.state.productionPrepared && issuer.payrollEnvironment !== 1)
+          throw new BadRequestException('Este documento se preparó para producción, pero NextPyme no confirma el ambiente de producción de nómina.');
         await this.plans.assertCanCreateDocuments({ companyId: company,
           provider: IntegrationProvider.JARVIS,
           documentType: ElectronicDocumentType.PURCHASE_INVOICE, quantity: d.original_id ? 0 : 1 });
@@ -1109,7 +1150,7 @@ export class PayrollService {
           );
         if (d.status === 'REJECTED') {
           context.stage = 'CHECK_PREVIOUS_RESULT';
-          const previous = await m.query('SELECT response,validation,error FROM jarvis_payroll_transmissions WHERE company_id=$1 AND document_id=$2 ORDER BY created_at DESC', [company, id]);
+          const previous = await m.query("SELECT response,validation,error FROM jarvis_payroll_transmissions WHERE company_id=$1 AND document_id=$2 AND NOT (COALESCE(request,'{}'::jsonb) ? 'supersededByProduction') ORDER BY created_at DESC", [company, id]);
           if (payrollAlreadyProcessed(previous)) throw new ConflictException('El resultado del envío está pendiente de confirmación.');
         }
         context.stage = 'MONTHLY_SOURCES';
@@ -1179,7 +1220,7 @@ export class PayrollService {
         const transmission = randomUUID();
         await m.query(
           'INSERT INTO jarvis_payroll_transmissions(id,company_id,document_id,request) VALUES($1,$2,$3,$4)',
-          [transmission, company, id, JSON.stringify(payload)],
+          [transmission, company, id, JSON.stringify({ ...payload, ...(issuer.payrollEnvironment ? { jarvisPayrollEnvironment: issuer.payrollEnvironment } : {}) })],
         );
         await m.query(
           "UPDATE jarvis_payroll_documents SET status='PROCESSING',number=$3,prefix=$4,sent_at=now(),updated_at=now() WHERE company_id=$1 AND id=$2",
@@ -1295,9 +1336,11 @@ export class PayrollService {
       );
     await this.db.transaction(async (m) => {
       const [current] = await m.query(
-        'SELECT status FROM jarvis_payroll_documents WHERE company_id=$1 AND id=$2 FOR UPDATE',
+        'SELECT status,cune FROM jarvis_payroll_documents WHERE company_id=$1 AND id=$2 FOR UPDATE',
         [company, id],
       );
+      if (current && (current.status === 'DRAFT' || (current.status === 'PROCESSING' && d.status !== 'PROCESSING') || (current.cune && current.cune !== d.cune)))
+        throw new ConflictException('El envío cambió mientras se consultaba su estado. Actualiza el resumen antes de continuar.');
       if (current?.status === 'ACCEPTED' && !validation.isValid)
         throw new ConflictException(
           'No se puede revertir una aceptación mediante esta consulta.',

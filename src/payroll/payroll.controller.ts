@@ -171,6 +171,12 @@ export class PayrollController {
   ) {
     return this.service.sendDocument(getAuthenticatedCompanyId(u), u.userId, id);
   }
+  @Post('documents/:id/prepare-production') prepareProduction(
+    @CurrentUser() u: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.prepareProduction(getAuthenticatedCompanyId(u), u.userId, id);
+  }
   @Post('documents/:id/status') status(
     @CurrentUser() u: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
