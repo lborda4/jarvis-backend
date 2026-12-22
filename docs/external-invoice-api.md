@@ -16,7 +16,7 @@ Consulta de facturas por CUFE para integraciones de servidor a servidor. No requ
 Reemplaza el dominio y los valores entre `<…>`. Este JWT administrativo **no se entrega al tercero**.
 
 ```bash
-curl --request POST 'https://<DOMINIO_BACKEND>/admin/companies/<COMPANY_ID>/invoice-api-keys' \
+curl --request POST 'https://jarvis-backend-y77r.onrender.com/admin/companies/<COMPANY_ID>/invoice-api-keys' \
   --header 'Authorization: Bearer <JWT_ADMIN_JARVIS>' \
   --header 'Content-Type: application/json' \
   --data '{"name":"Integracion ERP cliente","requestsPerMinute":30,"dailyLimit":1000}'
@@ -26,32 +26,20 @@ La respuesta incluye `id`, `apiKey`, `keyPrefix`, `scope`, `requestsPerMinute`, 
 
 ```bash
 # Listar metadatos sin secretos
-curl 'https://<DOMINIO_BACKEND>/admin/companies/<COMPANY_ID>/invoice-api-keys' \
+curl 'https://jarvis-backend-y77r.onrender.com/admin/companies/<COMPANY_ID>/invoice-api-keys' \
   --header 'Authorization: Bearer <JWT_ADMIN_JARVIS>'
 
 # Revocar el acceso para nuevas consultas
-curl --request DELETE 'https://<DOMINIO_BACKEND>/admin/companies/<COMPANY_ID>/invoice-api-keys/<KEY_ID>' \
+curl --request DELETE 'https://jarvis-backend-y77r.onrender.com/admin/companies/<COMPANY_ID>/invoice-api-keys/<KEY_ID>' \
   --header 'Authorization: Bearer <JWT_ADMIN_JARVIS>'
 ```
 
 ## Consultar una factura (tercero)
 
-### Demo sin API key
-
-La ruta de demo usa la empresa Jarvis (NIT `902086460`) y su credencial configurada en el servidor. No requiere API key ni JWT. Solo permite facturas donde Jarvis sea emisor o adquirente y conserva el control global de concurrencia. No permite elegir otra empresa ni enviar credenciales en el cuerpo.
-
-```bash
-curl --request POST 'https://<DOMINIO_BACKEND>/api/v1/demo/invoices/lookup' \
-  --header 'Content-Type: application/json' \
-  --data '{"cufe":"<CUFE_DE_96_CARACTERES_HEXADECIMALES>"}'
-```
-
-Para probar en local usa `http://localhost:3000` como dominio (o el puerto configurado). En produccion requiere HTTPS. La demo esta habilitada salvo que se configure `INVOICE_API_DEMO_ENABLED=false`. Al activar el acceso del cliente, deshabilita la demo y usa la ruta con API key de su propia empresa.
-
 ### Consulta con API key
 
 ```bash
-curl --request POST 'https://<DOMINIO_BACKEND>/api/v1/invoices/lookup' \
+curl --request POST 'https://jarvis-backend-y77r.onrender.com/api/v1/invoices/lookup' \
   --header 'X-API-Key: <API_KEY_JARVIS>' \
   --header 'Accept: application/json' \
   --header 'Content-Type: application/json' \
@@ -89,13 +77,14 @@ El ejemplo abrevia los campos de `data`. El servicio incluye productos, códigos
 ### Descargar el XML original
 
 ```bash
-curl --request POST 'https://jarvis-backend-y77r.onrender.com/api/v1/demo/invoices/xml' \
+curl --request POST 'https://jarvis-backend-y77r.onrender.com/api/v1/invoices/xml' \
+  --header 'X-API-Key: <API_KEY_DE_LA_EMPRESA>' \
   --header 'Content-Type: application/json' \
   --data '{"cufe":"<CUFE_DE_96_CARACTERES_HEXADECIMALES>"}' \
   --output factura.xml
 ```
 
-La ruta de demo no requiere clave y solo consulta facturas de Jarvis. Para clientes usa `POST /api/v1/invoices/xml` con `X-API-Key`. La respuesta exitosa es `application/xml` con `Content-Disposition: attachment`; los errores conservan el contrato JSON. Se validan el CUFE del XML y la pertenencia a la empresa antes de entregarlo. No se reconstruye ni se modifica el documento original, incluidos sus metadatos y firma. Comparte los limites de consulta y no emite ni registra facturas.
+Usa `POST /api/v1/invoices/xml` con la API key de la empresa que necesitas consultar en la cabecera `X-API-Key`. La respuesta exitosa es `application/xml` con `Content-Disposition: attachment`; los errores conservan el contrato JSON. Se validan el CUFE del XML y la pertenencia a la empresa antes de entregarlo. No se reconstruye ni se modifica el documento original, incluidos sus metadatos y firma. Comparte los limites de consulta y no emite ni registra facturas.
 
 Por defecto cada clave permite 30 solicitudes/minuto, separadas por al menos 2 segundos, y 1.000 solicitudes/día. Administración puede configurar 1–60/minuto y 1–10.000/día. El cupo diario se restablece a las **00:00 UTC**. Los límites persisten en la base y se actualizan atómicamente entre instancias. Una solicitud autenticada consume cupo aunque el CUFE sea inválido, no esté autorizado o el servicio esté ocupado.
 
