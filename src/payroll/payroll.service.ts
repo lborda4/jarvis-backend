@@ -531,7 +531,7 @@ export class PayrollService {
       files: active.flatMap((t) => payrollFiles(t.response)),
     };
   }
-  async prepareProduction(company: string, actor: string, id: string) {
+  async prepareProduction(company: string, actor: string, id: string, overrideUnverifiedHistory = false) {
     const token = await this.catalogs.requireCompanyToken(company);
     const [issuer, companyRows] = await Promise.all([
       this.api.getPayrollIssuerConfiguration(token), this.db.query('SELECT nit FROM companies WHERE id=$1', [company]),
@@ -548,8 +548,11 @@ export class PayrollService {
       if (document.original_id || !['UNCERTAIN', 'REJECTED'].includes(document.status))
         throw new ConflictException('Solo se puede preparar un envío de pruebas rechazado o pendiente de confirmación.');
       const transmissions = await m.query('SELECT request,response FROM jarvis_payroll_transmissions WHERE company_id=$1 AND document_id=$2 ORDER BY created_at', [company, id]);
-      if (!payrollHasOnlyTestSubmissions(transmissions))
-        throw new ConflictException('No se pudo comprobar que todos los intentos fueron de habilitación. Se conserva el bloqueo para evitar duplicar una nómina de producción.');
+      if (!payrollHasOnlyTestSubmissions(transmissions) && !overrideUnverifiedHistory)
+        throw new ConflictException({
+          code: 'PAYROLL_PRODUCTION_HISTORY_UNVERIFIED',
+          message: 'No se pudo comprobar que todos los intentos fueron de habilitación. Se conserva el bloqueo para evitar duplicar una nómina de producción.',
+        });
       const [adjustment] = await m.query('SELECT id FROM jarvis_payroll_documents WHERE company_id=$1 AND original_id=$2 LIMIT 1', [company, id]);
       if (adjustment) throw new ConflictException('Esta nómina tiene notas de ajuste; revisa su historial antes de cambiar el envío.');
       const operation = randomUUID();
@@ -557,7 +560,7 @@ export class PayrollService {
       await m.query("UPDATE jarvis_payroll_documents SET status='DRAFT',number=NULL,prefix=NULL,cune=NULL,sent_at=NULL,state=state || '{\"productionPrepared\":true}'::jsonb,updated_at=now() WHERE company_id=$1 AND id=$2", [company, id]);
       await m.query('INSERT INTO jarvis_payroll_transmissions(id,company_id,document_id,request,completed_at) VALUES($1,$2,$3,$4,now())',
         [operation, company, id, JSON.stringify({ operation: 'PREPARE_PRODUCTION', previousStatus: document.status, previousNumber: document.number, previousPrefix: document.prefix, previousCune: document.cune })]);
-      await this.audit(m, company, actor, 'PAYROLL_PREPARED_PRODUCTION', id);
+      await this.audit(m, company, actor, overrideUnverifiedHistory ? 'PAYROLL_PREPARED_PRODUCTION_OVERRIDE' : 'PAYROLL_PREPARED_PRODUCTION', id);
     });
     return this.get(company, id);
   }

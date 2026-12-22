@@ -174,8 +174,9 @@ export class PayrollController {
   @Post('documents/:id/prepare-production') prepareProduction(
     @CurrentUser() u: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() body?: { overrideUnverifiedHistory?: boolean },
   ) {
-    return this.service.prepareProduction(getAuthenticatedCompanyId(u), u.userId, id);
+    return this.service.prepareProduction(getAuthenticatedCompanyId(u), u.userId, id, body?.overrideUnverifiedHistory === true);
   }
   @Post('documents/:id/status') status(
     @CurrentUser() u: AuthenticatedUser,

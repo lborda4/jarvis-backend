@@ -64,8 +64,28 @@ describe('preparar una nómina de pruebas para producción', () => {
     await expect(service.prepareProduction('company', 'actor', 'document')).rejects.toThrow('No se pudo comprobar');
     expect(query.mock.calls.some(([sql]) => sql.startsWith('UPDATE'))).toBe(false);
   });
+  it('permite continuar con historial no verificable solo con override explícito y lo audita', async () => {
+    const { service, query, api } = fixture({ transmissions: [testAttempt, { request: { type_document_id: 9 }, response: {} }] });
+    await service.prepareProduction('company', 'actor', 'document', true);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("status='DRAFT',number=NULL,prefix=NULL,cune=NULL,sent_at=NULL"), ['company', 'document']);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO jarvis_payroll_audit'), [
+      expect.any(String), 'company', 'actor', 'PAYROLL_PREPARED_PRODUCTION_OVERRIDE', 'document',
+    ]);
+    expect(api.payrollRequest).not.toHaveBeenCalled();
+  });
+  it('no permite usar el override para preparar nóminas aceptadas o en procesamiento', async () => {
+    for (const status of ['ACCEPTED', 'PROCESSING']) {
+      const { service, query } = fixture({ status });
+      await expect(service.prepareProduction('company', 'actor', 'document', true)).rejects.toThrow('Solo se puede');
+      expect(query.mock.calls.some(([sql]) => sql.startsWith('UPDATE'))).toBe(false);
+    }
+  });
   it('conserva el bloqueo si hay notas de ajuste relacionadas', async () => {
     const { service } = fixture({ adjustment: true });
     await expect(service.prepareProduction('company', 'actor', 'document')).rejects.toThrow('notas de ajuste');
+  });
+  it('conserva el bloqueo por notas de ajuste incluso con override', async () => {
+    const { service } = fixture({ adjustment: true, transmissions: [testAttempt, { request: { type_document_id: 9 }, response: {} }] });
+    await expect(service.prepareProduction('company', 'actor', 'document', true)).rejects.toThrow('notas de ajuste');
   });
 });
