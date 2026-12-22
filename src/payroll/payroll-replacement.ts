@@ -40,7 +40,6 @@ export function buildPayrollReplacementPayload(state: PayrollInput, worker: Payr
     else if (['parental_leave', 'maternity_leave'].includes(key)) entry = ['maternity_leave', dates(line)];
     else if (key === 'paid_leave') entry = ['paid_leave', dates(line)];
     else if (['unpaid_leave', 'non_paid_leave'].includes(key)) entry = ['non_paid_leave', dates(line, false)];
-    else if (['salary_bonus', 'non_salary_bonus'].includes(key)) entry = ['bonuses', { [key]: payment }];
     else if (['salary_assistance', 'non_salary_assistance'].includes(key)) entry = ['aid', { [key]: payment }];
     else if (key === 'legal_strike') entry = ['legal_strike', dates(line, false)];
     else if (['other', 'other_concepts', 'allowance', 'travel'].includes(key)) entry = ['other_concepts', { salary_concept: payment, non_salary_concept: '0.00', description_concept: line.description?.trim() || 'Otro ingreso' }];

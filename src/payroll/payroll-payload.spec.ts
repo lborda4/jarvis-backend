@@ -357,6 +357,22 @@ describe('incapacidades homologadas', () => {
   });
 });
 
+describe('bonificaciones de nómina', () => {
+  it('serializa las bonificaciones dentro de accrued.bonuses y mantiene el total del envío', () => {
+    const lines = [
+      { ...state.lines[0], amount: '4000000.00', quantity: '30' },
+      { id: 'non-salary-bonus', concept: 'non_salary_bonus', kind: 'accrued' as const, amount: '250086.00', quantity: '1' },
+    ];
+    const payload = buildPayrollPayload({ ...state, lines }, worker, 1, 'NI', undefined, { validation: 'provider' });
+    expect(payload.accrued).toMatchObject({
+      bonuses: [{ non_salary_bonus: '250086.00' }],
+      accrued_total: '4250086.00',
+    });
+    expect(payload.accrued).not.toHaveProperty('non_salary_bonus');
+    expect(buildPayrollPayload({ ...state, lines }, worker, 1, 'NI').accrued.bonuses).toEqual(payload.accrued.bonuses);
+  });
+});
+
 describe('deducciones de ley homologadas', () => {
   const deduction = (concept: string, id: number, amount = '10.25') => ({ id: concept, concept, kind: 'deduction' as const, quantity: '1', amount, typeLawDeductionsId: id });
   const lines = [state.lines[0], deduction('eps', 31), deduction('pension', 51), deduction('solidarity', 91), deduction('subsistence', 92)];

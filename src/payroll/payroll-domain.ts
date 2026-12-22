@@ -197,6 +197,8 @@ export interface PayrollWorker {
 }
 export const VERIFIED_CONCEPTS = [
   'salary',
+  'salary_bonus',
+  'non_salary_bonus',
   'transportation_allowance',
   'eps',
   'pension',
@@ -462,7 +464,7 @@ export function buildPayrollPayload(
     start_date: line.startDate!, end_date: line.endDate!, quantity: Number(line.quantity),
     type: line.type!, payment: money(cents(line.amount)),
   }));
-  const accruedPayload: Record<string, string | number | Array<{ start_time: string; end_time: string; quantity: number; percentage: number; payment: string }> | typeof disabilities> = {
+  const accruedPayload: Record<string, string | number | Array<Record<string, string | number>>> = {
     salary: money(amounts.salary ?? 0n),
     worked_days: Number(state.workedDays),
     accrued_total: total.accrued,
@@ -471,6 +473,10 @@ export function buildPayrollPayload(
     accruedPayload.transportation_allowance = money(amounts.transportation_allowance);
   }
   if (disabilities.length) accruedPayload.work_disabilities = disabilities;
+  const bonuses = state.lines
+    .filter(line => line.kind === 'accrued' && ['salary_bonus', 'non_salary_bonus'].includes(line.mapping ?? line.concept))
+    .map(line => ({ [line.mapping ?? line.concept]: money(cents(line.amount)) }));
+  if (bonuses.length) accruedPayload.bonuses = bonuses;
   for (const [key, rows] of overtimeMap.entries()) {
     accruedPayload[key] = rows;
   }

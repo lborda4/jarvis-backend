@@ -162,6 +162,7 @@ it('serializa las nuevas vacaciones, licencias, primas, cesantías y comisiones 
     { id: 'ce', concept: 'severance', kind: 'accrued', amount: '100', interestPayment: '12', percentage: '12', quantity: '30' },
     { id: 'l', concept: 'paid_leave', kind: 'accrued', amount: '50', quantity: '1', startDate: '2026-10-06', endDate: '2026-10-06' },
     { id: 'c', concept: 'commissions', kind: 'accrued', amount: '25', quantity: '1' },
+    { id: 'bonus', concept: 'non_salary_bonus', kind: 'accrued', amount: '75', quantity: '1' },
   ] });
   const body = buildPayrollReplacementPayload(state, worker, 8, 'NA', payrollPredecessor(original));
   expect(body.accrued).toMatchObject({
@@ -170,9 +171,9 @@ it('serializa las nuevas vacaciones, licencias, primas, cesantías y comisiones 
     service_bonus: [{ quantity: 30, payment: '100.00', paymentNS: '20.00' }],
     severance: [{ payment: '100.00', percentage: '12', interest_payment: '12.00' }],
     paid_leave: [{ start_date: '2026-10-06', end_date: '2026-10-06', quantity: 1, payment: '50.00' }],
-    commissions: [{ commission: '25.00' }], accrued_total: '1607.00',
+    commissions: [{ commission: '25.00' }], bonuses: [{ non_salary_bonus: '75.00' }], accrued_total: '1682.00',
   });
   expect(body.accrued).not.toHaveProperty('vacation');
   expect(body.accrued).not.toHaveProperty('vacation_paid');
-  expect(payrollReplacementTotals(state.lines)).toEqual({ accrued: '1607.00', deductions: '0.00', net: '1607.00' });
+  expect(payrollReplacementTotals(state.lines)).toEqual({ accrued: '1682.00', deductions: '0.00', net: '1682.00' });
 });
