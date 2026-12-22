@@ -35,6 +35,20 @@ import { InvoiceLookupDto, parseInvoiceLookup } from './invoice-api.dto';
 export class ExternalInvoiceApiController {
   constructor(private readonly service: ExternalInvoiceApiService) {}
 
+  @Post('xml')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @ApiOperation({ summary: 'Descargar el XML original de una factura por CUFE' })
+  @ApiBody({ type: InvoiceLookupDto })
+  async xml(@Body() input: unknown, @Req() request: InvoiceApiRequest, @Res() response: Response) {
+    response.setHeader('X-Request-Id', request.invoiceRequestId);
+    const { cufe } = parseInvoiceLookup(input);
+    const xml = await this.service.lookup(request.invoiceApi, cufe, request.invoiceRequestId, 'xml');
+    response.setHeader('Content-Disposition', `attachment; filename="factura-${cufe}.xml"`);
+    response.type('application/xml').send(xml);
+  }
+
   @Post('lookup')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')

@@ -8,10 +8,11 @@ import { ExternalInvoiceApiService } from './external-invoice-api.service';
 import { InvoiceApiKeysController } from './invoice-api-keys.controller';
 import { InvoiceApiKeysService } from './invoice-api-keys.service';
 import { InvoiceApiKeyGuard } from './invoice-api-key.guard';
+import { ExternalInvoiceDemoController } from './external-invoice-demo.controller';
 
 @Module({
   imports: [HttpModule, AuthModule],
-  controllers: [ExternalInvoiceApiController, InvoiceApiKeysController],
+  controllers: [ExternalInvoiceApiController, ExternalInvoiceDemoController, InvoiceApiKeysController],
   providers: [
     ExternalInvoiceApiService,
     InvoiceApiKeysService,

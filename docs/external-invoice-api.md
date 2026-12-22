@@ -36,6 +36,20 @@ curl --request DELETE 'https://<DOMINIO_BACKEND>/admin/companies/<COMPANY_ID>/in
 
 ## Consultar una factura (tercero)
 
+### Demo sin API key
+
+La ruta de demo usa la empresa Jarvis (NIT `902086460`) y su credencial configurada en el servidor. No requiere API key ni JWT. Solo permite facturas donde Jarvis sea emisor o adquirente y conserva el control global de concurrencia. No permite elegir otra empresa ni enviar credenciales en el cuerpo.
+
+```bash
+curl --request POST 'https://<DOMINIO_BACKEND>/api/v1/demo/invoices/lookup' \
+  --header 'Content-Type: application/json' \
+  --data '{"cufe":"<CUFE_DE_96_CARACTERES_HEXADECIMALES>"}'
+```
+
+Para probar en local usa `http://localhost:3000` como dominio (o el puerto configurado). En produccion requiere HTTPS. La demo esta habilitada salvo que se configure `INVOICE_API_DEMO_ENABLED=false`. Al activar el acceso del cliente, deshabilita la demo y usa la ruta con API key de su propia empresa.
+
+### Consulta con API key
+
 ```bash
 curl --request POST 'https://<DOMINIO_BACKEND>/api/v1/invoices/lookup' \
   --header 'X-API-Key: <API_KEY_JARVIS>' \
@@ -71,6 +85,17 @@ HTTP 200:
 El ejemplo abrevia los campos de `data`. El servicio incluye productos, códigos, cantidades, precios, impuestos por tarifa y totales, descuentos, recargos, retenciones, datos de las partes, fechas, forma de pago y QR de consulta DIAN. Los campos no disponibles permanecen vacíos; no entrega el XML original. Devuelve `Cache-Control: no-store` y `X-Request-Id`.
 
 ## Límites y errores
+
+### Descargar el XML original
+
+```bash
+curl --request POST 'https://jarvis-backend-y77r.onrender.com/api/v1/demo/invoices/xml' \
+  --header 'Content-Type: application/json' \
+  --data '{"cufe":"<CUFE_DE_96_CARACTERES_HEXADECIMALES>"}' \
+  --output factura.xml
+```
+
+La ruta de demo no requiere clave y solo consulta facturas de Jarvis. Para clientes usa `POST /api/v1/invoices/xml` con `X-API-Key`. La respuesta exitosa es `application/xml` con `Content-Disposition: attachment`; los errores conservan el contrato JSON. Se validan el CUFE del XML y la pertenencia a la empresa antes de entregarlo. No se reconstruye ni se modifica el documento original, incluidos sus metadatos y firma. Comparte los limites de consulta y no emite ni registra facturas.
 
 Por defecto cada clave permite 30 solicitudes/minuto, separadas por al menos 2 segundos, y 1.000 solicitudes/día. Administración puede configurar 1–60/minuto y 1–10.000/día. El cupo diario se restablece a las **00:00 UTC**. Los límites persisten en la base y se actualizan atómicamente entre instancias. Una solicitud autenticada consume cupo aunque el CUFE sea inválido, no esté autorizado o el servicio esté ocupado.
 

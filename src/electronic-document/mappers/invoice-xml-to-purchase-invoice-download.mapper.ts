@@ -54,7 +54,7 @@ function parse(xml: string): Node {
     throw new BadGatewayException('No se pudo leer el XML de NextPyme.');
   }
 }
-function invoiceFromXml(xml: string): Node {
+function invoiceFromXml(xml: string, salesInvoiceOnly = false): Node {
   let root = parse(xml);
   // AttachedDocument wraps the signed Invoice/CreditNote/DebitNote in a CDATA Description.
   if (
@@ -69,7 +69,7 @@ function invoiceFromXml(xml: string): Node {
     );
     if (embedded) root = parse(embedded);
   }
-  const document = [root.Invoice, root.CreditNote, root.DebitNote].find(
+  const document = (salesInvoiceOnly ? [root.Invoice] : [root.Invoice, root.CreditNote, root.DebitNote]).find(
     (node) => node && typeof node === 'object' && !Array.isArray(node),
   );
   if (!document) {
@@ -166,8 +166,9 @@ export function mapInvoiceXmlToPurchaseInvoiceDownload(
   xml: string,
   id: string,
   expectedCufe: string,
+  salesInvoiceOnly = false,
 ): PurchaseInvoiceDownloadDto {
-  const invoice = invoiceFromXml(xml);
+  const invoice = invoiceFromXml(xml, salesInvoiceOnly);
   const cufe = str(invoice, 'UUID');
   if (!cufe || cufe.toLowerCase() !== expectedCufe.trim().toLowerCase()) {
     throw new BadGatewayException(

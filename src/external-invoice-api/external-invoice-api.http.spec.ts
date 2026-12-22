@@ -7,6 +7,7 @@ import { DataSource } from 'typeorm';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import request from 'supertest';
 import { ExternalInvoiceApiController } from './external-invoice-api.controller';
+import { ExternalInvoiceDemoController } from './external-invoice-demo.controller';
 import { ExternalInvoiceApiService } from './external-invoice-api.service';
 import { InvoiceApiKeysController } from './invoice-api-keys.controller';
 import { InvoiceApiKeysService } from './invoice-api-keys.service';
@@ -21,6 +22,7 @@ import { UserRole } from '../auth/enums/user-role.enum';
 import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.client';
 import { NextPymeXmlDownloadError } from '../integration/jarvis/nextpyme/nextpyme-xml-download.error';
 import { DOWNLOAD_JSON } from '../electronic-document/mappers/nextpyme-json-download.fixture';
+import { DOWNLOAD_XML } from '../electronic-document/mappers/invoice-xml-download.fixture';
 
 const apiKey = 'jrv_live_' + 'a'.repeat(43);
 const companyId = '11111111-1111-4111-8111-111111111111';
@@ -37,10 +39,10 @@ describe('External invoice API HTTP security boundary', () => {
   let revoked = false;
   let limited = false;
   const query = jest.fn();
-  const provider = { getPurchaseInvoiceDataByCufe: jest.fn() };
+  const provider = { getPurchaseInvoiceDataByCufe: jest.fn(), getInvoiceXmlByCufe: jest.fn() };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [ExternalInvoiceApiController, InvoiceApiKeysController],
+      controllers: [ExternalInvoiceApiController, ExternalInvoiceDemoController, InvoiceApiKeysController],
       providers: [
         ExternalInvoiceApiService,
         InvoiceApiKeysService,
@@ -85,6 +87,7 @@ describe('External invoice API HTTP security boundary', () => {
   beforeEach(() => {
     revoked = false;
     limited = false;
+    provider.getInvoiceXmlByCufe.mockReset().mockResolvedValue(DOWNLOAD_XML.replaceAll('cufe-123', cufe));
     provider.getPurchaseInvoiceDataByCufe
       .mockReset()
       .mockResolvedValue(structuredClone(DOWNLOAD_JSON));
@@ -104,6 +107,8 @@ describe('External invoice API HTTP security boundary', () => {
               ];
         if (sql.startsWith('SELECT GREATEST'))
           return limited && !revoked ? [{ retryAfter: 120 }] : [];
+        if (sql.startsWith('SELECT id,nit,next_pyme_token'))
+          return [{ id: companyId, nit: '902086460', credential: 'private-jarvis-token' }];
         if (sql.includes('WITH acquired'))
           return [{ allowed: true, leaseId: 'lease' }];
         if (sql.startsWith('SELECT id FROM companies'))
@@ -120,6 +125,39 @@ describe('External invoice API HTTP security boundary', () => {
           ];
         return [];
       });
+  });
+
+  it('consults the fixed Jarvis company in the demo without JWT or API key', async () => {
+    const data = structuredClone(DOWNLOAD_JSON);
+    data.customer.identification_number = '902086460';
+    provider.getPurchaseInvoiceDataByCufe.mockResolvedValue(data);
+    const response = await request(app.getHttpServer()).post('/api/v1/demo/invoices/lookup').send({ cufe }).expect(200);
+    expect(response.body).toMatchObject({ success: true, data: { cufe } });
+    expect(JSON.stringify(response.body)).not.toMatch(/nextpyme|private-jarvis-token/i);
+    expect(provider.getPurchaseInvoiceDataByCufe).toHaveBeenCalledWith(cufe, 'private-jarvis-token');
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE nit=$1'), ['902086460']);
+  });
+
+  it('keeps invoices of other companies out of the public demo', async () => {
+    await request(app.getHttpServer()).post('/api/v1/demo/invoices/lookup').send({ cufe }).expect(404);
+  });
+
+  it('does not accept company or credential overrides in the demo', async () => {
+    await request(app.getHttpServer()).post('/api/v1/demo/invoices/lookup').send({ cufe, companyId }).expect(400);
+    expect(provider.getPurchaseInvoiceDataByCufe).not.toHaveBeenCalled();
+  });
+
+  it('can disable the demo while retaining API key authentication on the regular route', async () => {
+    const previous = process.env.INVOICE_API_DEMO_ENABLED;
+    process.env.INVOICE_API_DEMO_ENABLED = 'false';
+    try {
+      await request(app.getHttpServer()).post('/api/v1/demo/invoices/lookup').send({ cufe }).expect(503);
+      await request(app.getHttpServer()).post(route).send({ cufe }).expect(401);
+      expect(provider.getPurchaseInvoiceDataByCufe).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.INVOICE_API_DEMO_ENABLED;
+      else process.env.INVOICE_API_DEMO_ENABLED = previous;
+    }
   });
 
   it('allows a Jarvis key without a panel JWT and returns only the public contract', async () => {
@@ -141,6 +179,48 @@ describe('External invoice API HTTP security boundary', () => {
       cufe,
       'private-provider-token',
     );
+  });
+
+  it('downloads the original XML with an API key without rebuilding the invoice', async () => {
+    const response = await request(app.getHttpServer()).post('/api/v1/invoices/xml')
+      .set('X-API-Key', apiKey).send({ cufe }).expect(200);
+    expect(response.headers['content-type']).toMatch(/^application\/xml/);
+    expect(response.headers['content-disposition']).toContain(`factura-${cufe}.xml`);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.text).toBe(DOWNLOAD_XML.replaceAll('cufe-123', cufe));
+    expect(provider.getInvoiceXmlByCufe).toHaveBeenCalledWith(cufe, 'private-provider-token');
+    expect(provider.getPurchaseInvoiceDataByCufe).not.toHaveBeenCalled();
+  });
+
+  it('downloads only the Jarvis XML in the keyless demo', async () => {
+    const xml = DOWNLOAD_XML.replaceAll('cufe-123', cufe).replace('900123456', '902086460');
+    provider.getInvoiceXmlByCufe.mockResolvedValue(xml);
+    const response = await request(app.getHttpServer()).post('/api/v1/demo/invoices/xml').send({ cufe }).expect(200);
+    expect(response.text).toBe(xml);
+    expect(provider.getInvoiceXmlByCufe).toHaveBeenCalledWith(cufe, 'private-jarvis-token');
+  });
+
+  it('refuses another company XML in the demo and keeps errors in JSON', async () => {
+    const response = await request(app.getHttpServer()).post('/api/v1/demo/invoices/xml').send({ cufe }).expect(404);
+    expect(response.headers['content-type']).toMatch(/^application\/json/);
+    expect(response.headers['content-disposition']).toBeUndefined();
+    expect(response.body.error.code).toBe('INVOICE_NOT_FOUND');
+  });
+
+  it.each([
+    DOWNLOAD_XML,
+    '<Invoice>invalid',
+    DOWNLOAD_XML.replaceAll('cufe-123', cufe).replaceAll('<Invoice ', '<CreditNote ').replaceAll('</Invoice>', '</CreditNote>'),
+  ])('refuses mismatching, invalid or non-invoice XML', async xml => {
+    provider.getInvoiceXmlByCufe.mockResolvedValue(xml);
+    const response = await request(app.getHttpServer()).post('/api/v1/invoices/xml').set('X-API-Key', apiKey).send({ cufe }).expect(502);
+    expect(response.body.error.code).toBe('INVOICE_QUERY_FAILED');
+    expect(response.text).not.toContain('Proveedor XML');
+  });
+
+  it('requires a key for the regular XML route', async () => {
+    await request(app.getHttpServer()).post('/api/v1/invoices/xml').send({ cufe }).expect(401);
+    expect(provider.getInvoiceXmlByCufe).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -299,8 +379,9 @@ describe('External invoice API HTTP security boundary', () => {
         )
         .build(),
     );
-    expect(Object.keys(spec.paths)).toEqual([route]);
+    expect(Object.keys(spec.paths).sort()).toEqual([route, '/api/v1/invoices/xml', '/api/v1/demo/invoices/lookup', '/api/v1/demo/invoices/xml'].sort());
     expect(spec.paths[route].post?.security).toEqual([{ jarvisApiKey: [] }]);
+    expect(spec.paths['/api/v1/demo/invoices/lookup'].post?.security).toBeUndefined();
     expect(JSON.stringify(spec)).not.toMatch(
       /nextpyme|private-provider-token|invoice-api-keys/i,
     );
