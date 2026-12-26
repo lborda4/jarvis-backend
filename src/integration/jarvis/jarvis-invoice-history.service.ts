@@ -9,6 +9,7 @@ import { jarvisIssuedNetPayable } from './helpers/jarvis-issued-retentions.helpe
 export interface SalesInvoiceHistoryQuery { search?: string; number?: string; from?: string; to?: string; page?: string; }
 type InvoiceAdjustmentStatus = 'NONE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'CREDIT_AND_DEBIT';
 interface AdjustmentInvoice { status: 'SENT' | 'SAVED'; prefix: string; number: string; cufe: string | null; }
+interface InvoiceAdjustments { adjustmentStatus: InvoiceAdjustmentStatus; relatedCreditNotes?: Array<{ id: string; prefix: string; number: string }>; relatedDebitNotes?: Array<{ id: string; prefix: string; number: string }>; }
 interface IssuedAdjustment { id: string; prefix: string; number: string; kind: string; referenceUuid: string | null; referenceNumber: string | null; }
 
 @Injectable()
@@ -117,7 +118,22 @@ export class JarvisInvoiceHistoryService {
     return { items: result, total: Number(count.total), page, pageSize };
   }
 
-  private async withAdjustmentStatus<T extends AdjustmentInvoice>(companyId: string, items: T[]): Promise<Array<T & { adjustmentStatus: InvoiceAdjustmentStatus }>> {
+  async adjustments(companyId: string, id: string) {
+    if (!companyId?.trim()) throw new BadRequestException('La empresa activa es obligatoria.');
+    const invoice = await this.repository.findOne({
+      where: { companyId: companyId.trim(), id },
+      select: { id: true, prefix: true, number: true, cufe: true, documentKind: true },
+    });
+    if (!invoice) throw new NotFoundException('No se encontró el documento.');
+    if (invoice.documentKind !== JarvisResolutionKind.ELECTRONIC_INVOICE && invoice.documentKind !== JarvisResolutionKind.SUPPORT_DOCUMENT)
+      return { adjustmentStatus: 'NONE' as const, relatedCreditNotes: [], relatedDebitNotes: [] };
+    const [adjusted] = await this.withAdjustmentStatus(companyId.trim(), [{ ...invoice, status: 'SENT' as const }], invoice.documentKind);
+    return { adjustmentStatus: adjusted.adjustmentStatus, relatedCreditNotes: adjusted.relatedCreditNotes ?? [], relatedDebitNotes: adjusted.relatedDebitNotes ?? [] };
+  }
+
+  private async withAdjustmentStatus<T extends AdjustmentInvoice>(companyId: string, items: T[], documentKind = JarvisResolutionKind.ELECTRONIC_INVOICE): Promise<Array<T & InvoiceAdjustments>> {
+    const support = documentKind === JarvisResolutionKind.SUPPORT_DOCUMENT;
+    const creditKind = support ? JarvisResolutionKind.SUPPORT_CREDIT_NOTE : JarvisResolutionKind.CREDIT_NOTE;
     const uuid = (value: string | null | undefined) => value?.trim().toLowerCase() || '';
     const invoiceNumber = (invoice: AdjustmentInvoice) => {
       const prefix = invoice.prefix?.trim() || '';
@@ -132,7 +148,7 @@ export class JarvisInvoiceHistoryService {
         source_request->'billingReference'->>'uuid' AS "referenceUuid",
         source_request->'billingReference'->>'number' AS "referenceNumber"
       FROM jarvis_sales_invoices
-      WHERE company_id=$1 AND document_kind IN ('CREDIT_NOTE','DEBIT_NOTE')
+      WHERE company_id=$1 AND document_kind IN (${support ? "'SUPPORT_CREDIT_NOTE'" : "'CREDIT_NOTE','DEBIT_NOTE'"})
         AND (LOWER(BTRIM(source_request->'billingReference'->>'uuid')) = ANY($2::text[])
           OR UPPER(BTRIM(source_request->'billingReference'->>'number')) = ANY($3::text[]))`,
       [companyId, cufes, numbers],
@@ -140,7 +156,7 @@ export class JarvisInvoiceHistoryService {
     const byUuid = new Map<string, number>();
     const byNumber = new Map<string, number>();
     for (const note of notes) {
-      const flag = note.kind === JarvisResolutionKind.CREDIT_NOTE ? 1 : note.kind === JarvisResolutionKind.DEBIT_NOTE ? 2 : 0;
+      const flag = note.kind === creditKind ? 1 : !support && note.kind === JarvisResolutionKind.DEBIT_NOTE ? 2 : 0;
       const referenceUuid = uuid(note.referenceUuid);
       const referenceNumber = note.referenceNumber?.trim().toUpperCase();
       if (referenceUuid) byUuid.set(referenceUuid, (byUuid.get(referenceUuid) ?? 0) | flag);
@@ -156,8 +172,8 @@ export class JarvisInvoiceHistoryService {
         (referenceUuid ? uuid(note.referenceUuid) === referenceUuid
           : note.referenceNumber?.trim().toUpperCase() === invoiceNumber(item)),
       ).map(note => ({ id: note.id, prefix: note.prefix, number: note.number }));
-      const relatedCreditNotes = relatedNotes(JarvisResolutionKind.CREDIT_NOTE);
-      const relatedDebitNotes = relatedNotes(JarvisResolutionKind.DEBIT_NOTE);
+      const relatedCreditNotes = relatedNotes(creditKind);
+      const relatedDebitNotes = support ? [] : relatedNotes(JarvisResolutionKind.DEBIT_NOTE);
       return { ...item, adjustmentStatus,
         ...(relatedCreditNotes.length ? { relatedCreditNotes } : {}),
         ...(relatedDebitNotes.length ? { relatedDebitNotes } : {}),

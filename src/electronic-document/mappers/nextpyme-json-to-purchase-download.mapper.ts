@@ -116,6 +116,7 @@ export function mapNextPymeJsonToPurchaseDownload(
   const paymentId = text(payment?.payment_form_id);
   return {
     id,
+    documentKind: ({ 1: 'INVOICE', 2: 'INVOICE', 4: 'CREDIT_NOTE', 5: 'DEBIT_NOTE', 11: 'SUPPORT_DOCUMENT', 13: 'ADJUSTMENT_NOTE' } as Record<number, string>)[Number(data.type_document_id)] ?? null,
     cufe,
     invoiceNumber,
     prefix,

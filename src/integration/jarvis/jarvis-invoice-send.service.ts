@@ -816,6 +816,7 @@ export class JarvisInvoiceSendService {
           );
 
           let emailWarning: string | undefined;
+          let emailSent = false;
           try {
           // Match resend behavior: saved attachments are shared by link unless explicitly omitted.
           if (attachment && request.includeAttachmentInEmail !== false) {
@@ -847,13 +848,15 @@ export class JarvisInvoiceSendService {
             documentKind: kind,
             purchaseOrder: order ?? undefined,
           });
+          emailSent = true;
           } catch {
-            emailWarning = 'El documento fue creado correctamente, pero no se pudo enviar el correo con el adjunto. Puedes reintentar desde Visualizar → Enviar correo. No vuelvas a crear el documento.';
+            emailWarning = 'El documento fue creado correctamente, pero no se pudo confirmar el envio del correo. Puedes reintentar desde Visualizar → Enviar correo. No vuelvas a crear el documento.';
           }
 
           return {
             success: true,
             noteDocumentCredit,
+            emailSent,
             ...(emailWarning ? { emailWarning } : {}),
             invoice: {
               historyId,
@@ -919,7 +922,7 @@ export class JarvisInvoiceSendService {
       this.logger.warn(
         `[companyId=${input.companyId}] ${input.documentLabel} ${input.number} sin prefijo; no se envió correo.`,
       );
-      return;
+      throw new BadGatewayException('Falta el prefijo para enviar el correo.');
     }
     const copies = (input.copyEmails ?? []).map(usableEmail).filter((email): email is string => Boolean(email));
     const customerEmail = usableEmail(input.customerEmail) ?? copies[0];
@@ -951,7 +954,11 @@ export class JarvisInvoiceSendService {
       );
       if (response.success === false) throw new BadGatewayException('El proveedor no confirmó el envío del correo.');
       if (input.historyId && customerEmail) {
-        await this.invoicePdf.recordEmailDelivery(input.companyId, input.historyId, [customerEmail, ...ccList.map(copy => copy.email)]);
+        try {
+          await this.invoicePdf.recordEmailDelivery(input.companyId, input.historyId, [customerEmail, ...ccList.map(copy => copy.email)]);
+        } catch {
+          this.logger.warn(`[companyId=${input.companyId}] Correo enviado; no se pudo registrar su historial.`);
+        }
       }
     } catch (error) {
       this.logger.warn(
@@ -959,6 +966,7 @@ export class JarvisInvoiceSendService {
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      throw error;
     }
   }
 }

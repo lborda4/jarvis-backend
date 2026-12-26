@@ -3,6 +3,7 @@ import { ExternalInvoiceApiModule } from './external-invoice-api/external-invoic
 import { BillingModule } from './billing/billing.module';
 import './polyfills/crypto-global';
 import { PurchasesModule } from './purchases/purchases.module';
+import { MekanoModule } from './mekano/mekano.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -29,6 +30,7 @@ import { QuotationsModule } from './quotations/quotations.module';
   imports: [
     ExternalInvoiceApiModule,
     PurchasesModule,
+    MekanoModule,
     AppConfigModule,
     InvoiceAssistantModule,
     BillingModule,

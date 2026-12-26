@@ -193,7 +193,7 @@ describe('JarvisInvoiceSendService token de la empresa', () => {
     history.record.mockResolvedValue('history-id' as never);
     invoicePdf.sendEmail.mockRejectedValue(new Error('Email failed'));
     const result = await service.createAndSendInvoice({ ...request, attachmentDraftId: '11111111-1111-4111-8111-111111111111', includeAttachmentInEmail: true }, 'company-1');
-    expect(result).toMatchObject({ success: true, emailWarning: expect.stringContaining('No vuelvas a crear') });
+    expect(result).toMatchObject({ success: true, emailSent: false, emailWarning: expect.stringContaining('No vuelvas a crear') });
     expect(client.createInvoice).toHaveBeenCalledTimes(1);
     expect(client.sendDocumentEmail).not.toHaveBeenCalled();
   });
@@ -945,7 +945,7 @@ describe('correo NextPyme tras aceptación DIAN', () => {
     });
     history.record.mockResolvedValue('history-id' as never);
     client.sendDocumentEmail.mockResolvedValue({ success });
-    await expect(service.createAndSendInvoice(request, 'company-1')).resolves.toMatchObject({ success: true });
+    await expect(service.createAndSendInvoice(request, 'company-1')).resolves.toMatchObject({ success: true, emailSent: success, ...(success ? {} : { emailWarning: expect.any(String) }) });
     if (success) expect(invoicePdf.recordEmailDelivery).toHaveBeenCalledWith('company-1', 'history-id', ['cliente@correo.com', 'cc@correo.com']);
     else expect(invoicePdf.recordEmailDelivery).not.toHaveBeenCalled();
   });
@@ -1287,4 +1287,44 @@ it('no vuelve a imprimir la respuesta completa de venta al registrar el resultad
     expect(String(responses[0][0])).toContain('"send_email_success":false');
     expect(String(responses[0][0])).not.toContain('_PRIVATE');
   } finally { log.mockRestore(); }
+});
+
+
+it('confirma el correo aunque falle el registro del historial, sin repetir el envio', async () => {
+  const { service, request, client, history, invoicePdf } = setup('company-token', {
+    name: 'Cliente', municipalityId: 149, typeRegimeId: 1, email: 'cliente@example.com',
+  });
+  history.record.mockResolvedValue('history-id' as never);
+  invoicePdf.recordEmailDelivery.mockRejectedValue(new Error('Database unavailable') as never);
+  const result = await service.createAndSendInvoice(request, 'company-1');
+  expect(result).toMatchObject({ success: true, emailSent: true });
+  expect(result.emailWarning).toBeUndefined();
+  expect(client.createInvoice).toHaveBeenCalledTimes(1);
+  expect(client.sendDocumentEmail).toHaveBeenCalledTimes(1);
+});
+
+it('distingue correo pendiente de factura rechazada si falla el envio sin anexo', async () => {
+  const { service, request, client, draftNumbering } = setup();
+  client.sendDocumentEmail.mockRejectedValue(new Error('Mail service unavailable'));
+  const result = await service.createAndSendInvoice({ ...request, draftId: '11111111-1111-4111-8111-111111111111' }, 'company-1');
+  expect(result).toMatchObject({ success: true, emailSent: false, emailWarning: expect.stringContaining('No vuelvas a crear') });
+  expect(draftNumbering.complete).toHaveBeenCalled();
+  expect(draftNumbering.fail).not.toHaveBeenCalled();
+  expect(client.createInvoice).toHaveBeenCalledTimes(1);
+});
+
+it('confirma DIAN antes de esperar la respuesta del correo', async () => {
+  const { service, request, client, draftNumbering } = setup();
+  let finishEmail!: (value: { success: boolean }) => void;
+  let emailStarted!: () => void;
+  const started = new Promise<void>(resolve => { emailStarted = resolve; });
+  client.sendDocumentEmail.mockImplementation(() => {
+    emailStarted();
+    return new Promise(resolve => { finishEmail = resolve; });
+  });
+  const pending = service.createAndSendInvoice({ ...request, draftId: '11111111-1111-4111-8111-111111111111' }, 'company-1');
+  await started;
+  expect(draftNumbering.complete).toHaveBeenCalled();
+  finishEmail({ success: true });
+  await expect(pending).resolves.toMatchObject({ success: true, emailSent: true });
 });

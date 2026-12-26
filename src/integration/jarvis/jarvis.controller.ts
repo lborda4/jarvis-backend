@@ -462,6 +462,12 @@ export class JarvisController {
     return new StreamableFile(file.buffer, { type: 'application/xml', length: file.buffer.length, disposition: `attachment; filename="${file.filename}"` });
   }
 
+  @Get('invoices/:id/adjustments')
+  @ApiOperation({ summary: 'Notas emitidas asociadas a una factura o documento soporte de la empresa activa.' })
+  getInvoiceAdjustments(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.jarvisInvoiceHistoryService.adjustments(getAuthenticatedCompanyId(user), id);
+  }
+
   @Get('invoices/:id/pdf-data')
   @ApiOperation({ summary: 'Datos para el PDF de un documento Jarvis emitido (factura, DS, NC, ND o nota de ajuste).' })
   getInvoicePdfData(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {

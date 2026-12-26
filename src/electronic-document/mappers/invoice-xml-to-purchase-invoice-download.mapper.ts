@@ -225,6 +225,7 @@ export function mapInvoiceXmlToPurchaseInvoiceDownload(
   ] as const;
   return {
     id,
+    documentKind: invoice.CreditNoteLine ? 'CREDIT_NOTE' : invoice.DebitNoteLine ? 'DEBIT_NOTE' : str(invoice, 'InvoiceTypeCode') === '05' ? 'SUPPORT_DOCUMENT' : 'INVOICE',
     cufe,
     invoiceNumber,
     issueTime: str(invoice, 'IssueTime'),

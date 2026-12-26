@@ -139,6 +139,8 @@ export class CreateJarvisInvoiceRequestDto {
 }
 
 export class CreateJarvisInvoiceResponseDto {
+  @ApiPropertyOptional({ description: 'Confirma el envio del correo tras la aceptacion DIAN.' })
+  emailSent?: boolean;
   @ApiPropertyOptional()
   emailWarning?: string;
   @ApiPropertyOptional()
