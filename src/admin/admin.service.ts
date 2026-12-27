@@ -262,6 +262,21 @@ export class AdminService {
     return { data: await this.nextPymeApiClient.getAssignedPackage(token) };
   }
 
+  async refreshCompanyCertificate(companyId: string): Promise<CreateAdminCompanyResponseDto> {
+    const company = await this.companiesRepository.findById(companyId);
+    if (!company) throw new NotFoundException('Empresa no encontrada.');
+    company.integrations = await this.integrationsRepository.findAllByCompanyId(companyId);
+    const item = this.mapCompany(company);
+    try {
+      await this.completeTrackingCertificate(company, item, true);
+    } catch (error) {
+      if (error instanceof BadGatewayException) throw new BadGatewayException({ code: 'CERTIFICATE_LOOKUP_FAILED', message: 'No se pudo consultar el certificado. Verifica el token guardado y que la empresa tenga un certificado digital válido.' });
+      if (error instanceof BadRequestException || error instanceof ConflictException) throw error;
+      throw new BadGatewayException({ code: 'CERTIFICATE_SAVE_FAILED', message: 'No se pudo confirmar el guardado del vencimiento. Revisa el backend y sus migraciones antes de volver a consultar.' });
+    }
+    return { company: await this.mapCompanyWithDocumentQuotas(company) };
+  }
+
   async assignNextPymePackage(companyId: string, request: { documents: number }) {
     if (!Number.isSafeInteger(request.documents) || request.documents < 1) throw new BadRequestException('Indica una cantidad entera de documentos mayor que cero.');
     const company = await this.companiesRepository.findById(companyId);
@@ -305,7 +320,7 @@ export class AdminService {
 
   private async readJarvisCertificateTerm(nit: string, companyToken?: string | null): Promise<JarvisCertificateTerm> {
     const token = companyToken?.trim() || (await this.companiesRepository.findByNit('902086460'))?.nextPymeToken?.trim();
-    if (!token) throw new BadRequestException('Configura el token de NextPyme para consultar el certificado digital antes de asignar el plan Jarvis.');
+    if (!token) throw new BadRequestException('Configura el token de integración de la empresa o el token global para consultar el vencimiento del certificado.');
     return this.nextPymeApiClient.getCertificateTerm(nit, token);
   }
 
@@ -1472,41 +1487,58 @@ export class AdminService {
   }
 
   /** Persist a missing company certificate once. Never renew a plan or reset its usage cycle. */
-  private async completeTrackingCertificate(company: Company, item: AdminCompanyListItemDto): Promise<void> {
+  private async completeTrackingCertificate(company: Company, item: AdminCompanyListItemDto, force = false): Promise<void> {
     const sources = (company.integrations ?? []).filter(value => value.active !== false &&
       [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(value.provider));
-    if (!sources.length || company.isDemo || companyTrackingDueDate(company)) return;
+    if (!sources.length || company.isDemo) {
+      if (force) throw new BadRequestException(company.isDemo ? 'La empresa demo no consulta certificados reales.' : 'La empresa no tiene una integración activa Jarvis o Siigo para guardar el vencimiento.');
+      return;
+    }
+    if (!force && companyTrackingDueDate(company)) return;
     // Coalesce lookup AND persistence; empty responses are retried after the short failure TTL.
     const key = createHash('sha256').update(JSON.stringify([company.id, company.nit, company.nextPymeToken])).digest('hex');
-    const saved = await this.certificateTrackingCache.get<Array<{ id: string; term: JarvisCertificateTerm }> | null>(key, 60_000, async () => {
-      try {
-        const term = await this.readJarvisCertificateTerm(company.nit, company.nextPymeToken);
-        return await this.dataSource.transaction(async manager => {
-          const current = await manager.getRepository(Company).findOne({
-            where: { id: company.id }, lock: { mode: 'pessimistic_write' },
-          });
-          // Do not apply a response fetched with a connection that changed in the meantime.
-          if (!current || current.nit !== company.nit || (current.nextPymeToken?.trim() || null) !== (company.nextPymeToken?.trim() || null)) return [];
-          const repository = manager.getRepository(Integration);
-          const stored: Array<{ id: string; term: JarvisCertificateTerm }> = [];
-          for (const source of sources) {
-            const integration = await repository.findOne({
-              where: { id: source.id, companyId: company.id, active: true }, lock: { mode: 'pessimistic_write' },
-            });
-            if (!integration || ![IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(integration.provider)) continue;
-            const existing = integration.jarvisCertificateTerm;
-            if (existing && certificateExpiration(existing)) {
-              stored.push({ id: integration.id, term: existing });
-              continue;
-            }
-            // Update only the certificate. Saving the whole entity could overwrite newer quotas/credentials.
-            await repository.update({ id: integration.id, companyId: company.id }, { jarvisCertificateTerm: term });
-            stored.push({ id: integration.id, term });
-          }
-          return stored;
+    const load = async (): Promise<Array<{ id: string; term: JarvisCertificateTerm }>> => {
+      const term = await this.readJarvisCertificateTerm(company.nit, company.nextPymeToken);
+      return await this.dataSource.transaction(async manager => {
+        const current = await manager.getRepository(Company).findOne({
+          where: { id: company.id }, lock: { mode: 'pessimistic_write' },
         });
-      } catch { return null; } // Failed lookups or writes must not publish an unpersisted expiry.
-    });
+        // Do not apply a response fetched with a connection that changed in the meantime.
+        if (!current || current.isDemo || current.nit !== company.nit || (current.nextPymeToken?.trim() || null) !== (company.nextPymeToken?.trim() || null)) {
+          if (force) throw new ConflictException('La configuración de la empresa cambió durante la consulta. Actualiza la página e intenta nuevamente.');
+          return [];
+        }
+        const repository = manager.getRepository(Integration);
+        const stored: Array<{ id: string; term: JarvisCertificateTerm }> = [];
+        for (const source of sources) {
+          const integration = await repository.findOne({
+            where: { id: source.id, companyId: company.id, active: true }, lock: { mode: 'pessimistic_write' },
+          });
+          if (!integration || ![IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(integration.provider)) continue;
+          const existing = integration.jarvisCertificateTerm;
+          if (force && (existing?.startsAt !== source.jarvisCertificateTerm?.startsAt || existing?.endsAt !== source.jarvisCertificateTerm?.endsAt || existing?.checkedAt !== source.jarvisCertificateTerm?.checkedAt))
+            throw new ConflictException('Otro proceso actualizó el certificado. Actualiza la página e intenta nuevamente.');
+          if (!force && existing && certificateExpiration(existing)) {
+            stored.push({ id: integration.id, term: existing });
+            continue;
+          }
+          // Update only the certificate. Saving the whole entity could overwrite newer quotas/credentials.
+          await repository.update({ id: integration.id, companyId: company.id }, { jarvisCertificateTerm: term });
+          stored.push({ id: integration.id, term });
+        }
+        return stored;
+      });
+    };
+    let saved: Array<{ id: string; term: JarvisCertificateTerm }> | null;
+    if (force) {
+      // Explicit requests bypass passive successes/failures and surface errors to the administrator.
+      this.certificateTrackingCache.invalidate(key);
+      saved = await load();
+      this.certificateTrackingCache.invalidate(key);
+      if (!saved.length) throw new ConflictException('La integración cambió durante la consulta. Actualiza la página e intenta nuevamente.');
+    } else {
+      saved = await this.certificateTrackingCache.get(key, 60_000, () => load().catch(() => null));
+    }
     if (!saved) return;
     for (const value of saved) {
       const source = sources.find(integration => integration.id === value.id);

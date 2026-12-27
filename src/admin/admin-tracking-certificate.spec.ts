@@ -1,3 +1,7 @@
+import { BadGatewayException, BadRequestException, ConflictException, NotFoundException, RequestMethod } from '@nestjs/common';
+import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { AdminController } from './admin.controller';
+import { AdminGuard } from './guards/admin.guard';
 import { AdminService } from './admin.service';
 import { IntegrationProvider } from '../integration/enums/integration-provider.enum';
 import { Company } from '../company/entities/company.entity';
@@ -162,4 +166,104 @@ it('preserves a certificate another request saved while NextPyme was being queri
   expect((await service.listCompanies('admin')).items[0].subscriptionDueDate).toBe('2028-12-15');
   expect(integration.jarvisCertificateTerm).toEqual(newer);
   expect(integrationRepository.update).not.toHaveBeenCalled();
+});
+
+it('manually refreshes an existing expiry without reassigning the plan, quotas or document cycle', async () => {
+  const f = setup();
+  f.integration.jarvisCertificateTerm = { ...term, endsAt: '2027-01-01T15:00:00Z' };
+  const before = structuredClone(f.integration);
+  const result = await f.service.refreshCompanyCertificate(f.company.id);
+  expect(result.company.subscriptionDueDate).toBe('2027-12-15');
+  expect(f.integration).toEqual({ ...before, jarvisCertificateTerm: term });
+  expect(f.integrationRepository.update).toHaveBeenCalledWith({ id: 'integration', companyId: f.company.id }, { jarvisCertificateTerm: term });
+  expect(f.client.getCertificateTerm).toHaveBeenCalledTimes(1);
+  expect(f.subscriptions.assignPlan).not.toHaveBeenCalled();
+  expect((await f.makeService().companyDetails(f.company.id)).company.subscriptionDueDate).toBe('2027-12-15');
+  expect(f.client.getCertificateTerm).toHaveBeenCalledTimes(1);
+});
+
+it('manually retries immediately after a failed automatic lookup, bypassing the failure cache', async () => {
+  const f = setup();
+  f.client.getCertificateTerm.mockRejectedValueOnce(new Error('unavailable'));
+  expect((await f.service.listCompanies('admin')).items[0].subscriptionDueDate).toBeNull();
+  expect((await f.service.refreshCompanyCertificate(f.company.id)).company.subscriptionDueDate).toBe('2027-12-15');
+  expect(f.client.getCertificateTerm).toHaveBeenCalledTimes(2);
+});
+
+it('performs a new provider lookup for every explicit refresh', async () => {
+  const f = setup();
+  await f.service.refreshCompanyCertificate(f.company.id);
+  const renewed = { ...term, endsAt: '2028-12-16T03:00:00Z' };
+  f.client.getCertificateTerm.mockResolvedValueOnce(renewed);
+  expect((await f.service.refreshCompanyCertificate(f.company.id)).company.subscriptionDueDate).toBe('2028-12-15');
+  expect(f.client.getCertificateTerm).toHaveBeenCalledTimes(2);
+  expect(f.integration.jarvisCertificateTerm).toEqual(renewed);
+});
+
+it('refreshes Siigo using the configured global token when no company token exists', async () => {
+  const f = setup(); f.integration.provider = IntegrationProvider.SIIGO; f.company.nextPymeToken = null;
+  const result = await f.service.refreshCompanyCertificate(f.company.id);
+  expect(result.company.integrations[0].jarvisCertificateTerm).toEqual(term);
+  expect(result.company.subscriptionDueDate).toBe('2027-12-15');
+  expect(f.client.getCertificateTerm).toHaveBeenCalledWith(f.company.nit, 'global-token');
+});
+
+it('surfaces a provider error and preserves the saved expiry', async () => {
+  const f = setup(); f.integration.jarvisCertificateTerm = term;
+  f.client.getCertificateTerm.mockRejectedValue(new BadGatewayException('private response'));
+  await expect(f.service.refreshCompanyCertificate(f.company.id)).rejects.toMatchObject({ response: expect.objectContaining({ code: 'CERTIFICATE_LOOKUP_FAILED' }) });
+  expect(f.integration.jarvisCertificateTerm).toEqual(term);
+  expect(f.integrationRepository.update).not.toHaveBeenCalled();
+});
+
+it('reports a failed database write without returning a new expiry', async () => {
+  const f = setup(); f.integration.jarvisCertificateTerm = term;
+  f.integrationRepository.update.mockRejectedValue(new Error('private database failure'));
+  await expect(f.service.refreshCompanyCertificate(f.company.id)).rejects.toMatchObject({ response: expect.objectContaining({ code: 'CERTIFICATE_SAVE_FAILED' }) });
+  expect(f.integration.jarvisCertificateTerm).toEqual(term);
+});
+
+it.each(['demo', 'inactive', 'bold', 'no-integration'])('rejects an explicit lookup for %s without calling NextPyme', async kind => {
+  const f = setup();
+  if (kind === 'demo') f.company.isDemo = true;
+  if (kind === 'inactive') f.integration.active = false;
+  if (kind === 'bold') f.integration.provider = IntegrationProvider.BOLD;
+  if (kind === 'no-integration') f.company.integrations = [];
+  await expect(f.service.refreshCompanyCertificate(f.company.id)).rejects.toBeInstanceOf(BadRequestException);
+  expect(f.client.getCertificateTerm).not.toHaveBeenCalled();
+});
+
+it('reports missing company and authentication instead of pretending the refresh succeeded', async () => {
+  const missing = setup();
+  jest.spyOn(missing.companies, 'findById').mockResolvedValue(null as never);
+  await expect(missing.service.refreshCompanyCertificate('missing')).rejects.toBeInstanceOf(NotFoundException);
+  const f = setup(); f.company.nextPymeToken = null; f.companies.findByNit.mockResolvedValue(null);
+  await expect(f.service.refreshCompanyCertificate(f.company.id)).rejects.toBeInstanceOf(BadRequestException);
+  expect(f.client.getCertificateTerm).not.toHaveBeenCalled();
+});
+
+it('rejects a stale refresh when another request updates the certificate during the lookup', async () => {
+  const f = setup();
+  const newer = { ...term, endsAt: '2029-12-16T03:00:00Z' };
+  f.client.getCertificateTerm.mockImplementation(async () => { f.integration.jarvisCertificateTerm = newer; return term; });
+  await expect(f.service.refreshCompanyCertificate(f.company.id)).rejects.toBeInstanceOf(ConflictException);
+  expect(f.integration.jarvisCertificateTerm).toEqual(newer);
+  expect(f.integrationRepository.update).not.toHaveBeenCalled();
+});
+
+it('rejects a stale refresh when the connection changes during the lookup', async () => {
+  const f = setup();
+  f.client.getCertificateTerm.mockImplementation(async () => { f.company.nextPymeToken = 'changed'; return term; });
+  await expect(f.service.refreshCompanyCertificate(f.company.id)).rejects.toBeInstanceOf(ConflictException);
+  expect(f.integrationRepository.update).not.toHaveBeenCalled();
+});
+
+it('exposes the refresh as an admin-only POST bound to the requested company', async () => {
+  expect(Reflect.getMetadata(PATH_METADATA, AdminController.prototype.refreshCompanyCertificate)).toBe('companies/:companyId/nextpyme/certificate/refresh');
+  expect(Reflect.getMetadata(METHOD_METADATA, AdminController.prototype.refreshCompanyCertificate)).toBe(RequestMethod.POST);
+  expect(Reflect.getMetadata(GUARDS_METADATA, AdminController)).toContain(AdminGuard);
+  const refreshCompanyCertificate = jest.fn().mockResolvedValue({ company: { id: 'company' } });
+  const controller = new AdminController({ refreshCompanyCertificate } as never, {} as never, {} as never);
+  await expect(controller.refreshCompanyCertificate('company')).resolves.toEqual({ company: { id: 'company' } });
+  expect(refreshCompanyCertificate).toHaveBeenCalledWith('company');
 });

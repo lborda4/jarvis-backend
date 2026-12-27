@@ -92,6 +92,12 @@ export class AdminController {
     return this.adminService.getNextPymePackage(companyId);
   }
 
+  @Post('companies/:companyId/nextpyme/certificate/refresh')
+  @ApiOperation({ summary: 'Consultar y guardar el vencimiento del certificado sin reasignar el plan' })
+  refreshCompanyCertificate(@Param('companyId') companyId: string): Promise<CreateAdminCompanyResponseDto> {
+    return this.adminService.refreshCompanyCertificate(companyId);
+  }
+
   @Put('companies/:companyId/nextpyme/package')
   assignNextPymePackage(@Param('companyId') companyId: string, @Body() request: AdminAssignPackageDto) {
     return this.adminService.assignNextPymePackage(companyId, request);
