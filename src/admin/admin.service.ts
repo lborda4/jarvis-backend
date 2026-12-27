@@ -1,5 +1,7 @@
 import { planCommissionValues } from '../plan/plan-commission';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { MekanoService } from '../mekano/mekano.service';
+import { includesMekanoAddon } from '../mekano/mekano-addon';
 import { assignWelcomeEmail } from './company-welcome-email';
 import { changeCompanyAdvisor } from '../auth/helpers/company-advisor-assignment';
 import { BillingOrder } from '../billing/billing-order.entity';
@@ -15,7 +17,7 @@ import { assignJarvisCertificateTerm, type JarvisCertificateTerm } from '../plan
 import { CreateAdminPlanRequestDto, UpdateAdminPlanRequestDto } from './dto/admin-plan.dto';
 import { createAdminPlanValues } from './admin-plan-creation';
 import { ReadCache } from '../common/helpers/read-cache';
-import { billingMonthsFromCycle, companyTrackingDueDate, normalizeCompanyTracking, trackingToday } from './company-tracking';
+import { billingMonthsFromCycle, certificateExpiration, companyTrackingDueDate, normalizeCompanyTracking, trackingToday } from './company-tracking';
 import { UpdateCompanySoftwareRequestDto } from './dto/admin-company.dto';
 import { UpdateCompanyTrackingDto } from './dto/admin-company.dto';
 import type { BoldCredentials } from '../integration/interfaces/integration-credentials.interface';
@@ -711,6 +713,7 @@ export class AdminService {
     const personType = this.normalizePersonType(request?.personType);
     const responsible = this.normalizeResponsible(request?.responsible);
     const integrations = this.normalizeIntegrations(request?.integrations);
+    const mekano = includesMekanoAddon(request?.addonCodes);
     if (advisor && integrations.some(provider => provider !== IntegrationProvider.SIIGO && provider !== IntegrationProvider.JARVIS)) throw new BadRequestException('Selecciona integración Siigo o Jarvis.');
     const siigoPlanId = request?.siigoPlanId?.trim();
     const jarvisPlanId = request?.jarvisPlanId?.trim();
@@ -729,9 +732,9 @@ export class AdminService {
       );
     }
 
-    if (integrations.length === 0) {
+    if (integrations.length === 0 && !mekano) {
       throw new BadRequestException(
-        'Debe seleccionar al menos una integración (SIIGO, Jarvis o Bold).',
+        'Debe seleccionar al menos una integración o el plan Plantilla Mekano.',
       );
     }
 
@@ -811,6 +814,13 @@ export class AdminService {
           registrationEmail: welcomeEmail,
         }),
       );
+
+      if (mekano) {
+        // The addon has its own access/expiry; never assign or renew a primary plan here.
+        await new MekanoService(this.dataSource).activate(createdCompany.id, adminUserId, {
+          active: true, renew: false, requestId: randomUUID(),
+        }, manager);
+      }
 
       for (const provider of integrations) {
         if (provider === IntegrationProvider.SIIGO) {
@@ -1418,7 +1428,7 @@ export class AdminService {
       topUpOperations: integration.topUpOperations ?? [],
       pendingInitialDocuments: integration.pendingInitialDocuments ?? 0,
       ...(integration.provider === IntegrationProvider.JARVIS ? { jarvisDocumentCycle: integration.jarvisDocumentCycle ?? null } : {}),
-      ...(integration.provider === IntegrationProvider.JARVIS ? { jarvisCertificateTerm: integration.jarvisCertificateTerm ?? null } : {}),
+      ...(integration.provider === IntegrationProvider.JARVIS || integration.jarvisCertificateTerm ? { jarvisCertificateTerm: integration.jarvisCertificateTerm ?? null } : {}),
       id: integration.id,
       provider: integration.provider,
       active: integration.active,
@@ -1461,20 +1471,50 @@ export class AdminService {
     return item;
   }
 
-  /** Read missing legacy certificate dates on demand; never assign a plan or restart its document cycle. */
+  /** Persist a missing company certificate once. Never renew a plan or reset its usage cycle. */
   private async completeTrackingCertificate(company: Company, item: AdminCompanyListItemDto): Promise<void> {
-    const integration = item.integrations.find(value => value.provider === IntegrationProvider.JARVIS && value.active !== false);
-    if (!integration || company.isDemo || !company.nextPymeToken?.trim()) return;
-    if (integration.jarvisCertificateTerm?.endsAt && Number.isFinite(Date.parse(integration.jarvisCertificateTerm.endsAt))) return;
-    // Passive cache also coalesces simultaneous list/detail reads. A token change cannot reuse another connection's result.
+    const sources = (company.integrations ?? []).filter(value => value.active !== false &&
+      [IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(value.provider));
+    if (!sources.length || company.isDemo || companyTrackingDueDate(company)) return;
+    // Coalesce lookup AND persistence; empty responses are retried after the short failure TTL.
     const key = createHash('sha256').update(JSON.stringify([company.id, company.nit, company.nextPymeToken])).digest('hex');
-    const term = await this.certificateTrackingCache.get<JarvisCertificateTerm | null>(key, 60_000, async () => {
-      try { return await this.readJarvisCertificateTerm(company.nit, company.nextPymeToken); }
-      catch { return null; } // An unavailable certificate must not hide the client list or invent an expiry date.
+    const saved = await this.certificateTrackingCache.get<Array<{ id: string; term: JarvisCertificateTerm }> | null>(key, 60_000, async () => {
+      try {
+        const term = await this.readJarvisCertificateTerm(company.nit, company.nextPymeToken);
+        return await this.dataSource.transaction(async manager => {
+          const current = await manager.getRepository(Company).findOne({
+            where: { id: company.id }, lock: { mode: 'pessimistic_write' },
+          });
+          // Do not apply a response fetched with a connection that changed in the meantime.
+          if (!current || current.nit !== company.nit || (current.nextPymeToken?.trim() || null) !== (company.nextPymeToken?.trim() || null)) return [];
+          const repository = manager.getRepository(Integration);
+          const stored: Array<{ id: string; term: JarvisCertificateTerm }> = [];
+          for (const source of sources) {
+            const integration = await repository.findOne({
+              where: { id: source.id, companyId: company.id, active: true }, lock: { mode: 'pessimistic_write' },
+            });
+            if (!integration || ![IntegrationProvider.JARVIS, IntegrationProvider.SIIGO].includes(integration.provider)) continue;
+            const existing = integration.jarvisCertificateTerm;
+            if (existing && certificateExpiration(existing)) {
+              stored.push({ id: integration.id, term: existing });
+              continue;
+            }
+            // Update only the certificate. Saving the whole entity could overwrite newer quotas/credentials.
+            await repository.update({ id: integration.id, companyId: company.id }, { jarvisCertificateTerm: term });
+            stored.push({ id: integration.id, term });
+          }
+          return stored;
+        });
+      } catch { return null; } // Failed lookups or writes must not publish an unpersisted expiry.
     });
-    if (!term) return;
-    integration.jarvisCertificateTerm = term;
-    item.subscriptionDueDate = companyTrackingDueDate({ integrations: item.integrations });
+    if (!saved) return;
+    for (const value of saved) {
+      const source = sources.find(integration => integration.id === value.id);
+      const mapped = item.integrations.find(integration => integration.id === value.id);
+      if (source) source.jarvisCertificateTerm = value.term;
+      if (mapped) mapped.jarvisCertificateTerm = value.term;
+    }
+    item.subscriptionDueDate = companyTrackingDueDate(company);
   }
 
   private mapCompany(company: Company): AdminCompanyListItemDto {

@@ -360,3 +360,28 @@ describe('Plantilla Mekano: activación anual', () => {
     );
   });
 });
+
+describe('Mekano como plan independiente o adicional', () => {
+  it.each([false, true])('informa si tiene un plan principal: %s', async hasPrimary => {
+    const { service, query } = harness();
+    query.mockResolvedValueOnce([{ code: 'MEKANO_TEMPLATE', active: true, priceCop: 105000 }])
+      .mockResolvedValueOnce([{ active: true, expires_at: '2099-01-01' }])
+      .mockResolvedValueOnce([{ has_primary_plan: hasPrimary }]);
+    expect(await service.status(company)).toMatchObject({ enabled: true, standalone: !hasPrimary });
+  });
+  it('añadir Mekano conserva la vigencia de cualquier plan existente y solo escribe el adicional', async () => {
+    const { service, query } = harness();
+    query.mockImplementation(async (sql: string) => {
+      if (sql.startsWith('SELECT id FROM companies')) return [{ id: company }];
+      if (sql.startsWith('SELECT price_cop,active')) return [{ price_cop: 105000, active: true }];
+      if (sql.startsWith('SELECT active,expires_at FROM mekano_company_access')) return [{ active: false, expires_at: '2099-01-01' }];
+      return [];
+    });
+    const result = await service.activate(company, actor, { active: true, renew: false, requestId });
+    expect(result.expiresAt?.toISOString().slice(0, 10)).toBe('2099-01-01');
+    const writes = query.mock.calls.map(([sql]) => sql as string).filter(sql => /^(INSERT|UPDATE|DELETE)/.test(sql));
+    expect(writes).toHaveLength(2);
+    expect(writes.every(sql => sql.startsWith('INSERT INTO mekano_'))).toBe(true);
+    expect(query.mock.calls.some(([sql]) => /UPDATE (companies|integrations|plans|purchase_download_accounts)/.test(sql))).toBe(false);
+  });
+});

@@ -209,6 +209,8 @@ export class AdminCompanyListItemDto {
 }
 
 export class CreateAdminCompanyRequestDto {
+  @ApiPropertyOptional({ type: [String], enum: ['MEKANO_TEMPLATE'], description: 'Planes adicionales independientes de las integraciones.' })
+  addonCodes?: string[];
   @ApiProperty({ description: 'Correo que recibirá el enlace de creación de usuario.' })
   registrationEmail?: string;
   @ApiPropertyOptional({ enum: ['BILLING', 'PAYROLL'], isArray: true })

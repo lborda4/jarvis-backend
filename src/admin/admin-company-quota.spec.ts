@@ -1,3 +1,4 @@
+import { MekanoService } from '../mekano/mekano.service';
 import { BadGatewayException } from '@nestjs/common';
 import { AdminService } from './admin.service';
 import { Company } from '../company/entities/company.entity';
@@ -171,4 +172,31 @@ it('suma 100 y 50 documentos al cupo base y asigna NextPyme una sola vez', async
   expect(nextPyme.assignDocumentPackage).toHaveBeenCalledWith(expect.objectContaining({ absolut_documents: 201 }), 'jarvis-token');
   expect(result.company.integrations[0].topUpOperations[0].topUps.map(item => item.units)).toEqual([100, 50]);
   expect(plan.documentLimit).toBe(50);
+});
+
+describe('Alta con plan Mekano independiente', () => {
+  afterEach(() => jest.restoreAllMocks());
+  it('permite contratar solo Mekano sin crear planes ni cupos de documentos', async () => {
+    const { service, request, nextPyme } = setup();
+    const activation = jest.spyOn(MekanoService.prototype, 'activate').mockResolvedValue({ active: true, expiresAt: new Date('2099-01-01'), priceCop: 105000 });
+    const response = await service.createCompany({ ...request, integrations: [], jarvisPlanId: undefined, nextPymeToken: undefined, addonCodes: ['MEKANO_TEMPLATE'] }, 'admin');
+    expect(response.company.integrations).toEqual([]);
+    expect(activation).toHaveBeenCalledWith('company-1', 'admin', expect.objectContaining({ active: true, renew: false }), expect.objectContaining({ getRepository: expect.any(Function) }));
+    expect(nextPyme.assignDocumentPackage).not.toHaveBeenCalled();
+    expect(nextPyme.configureProductionEnvironment).not.toHaveBeenCalled();
+  });
+  it('permite combinar el plan principal con Mekano sin cambiar su cupo inicial', async () => {
+    const { service, request, plan, nextPyme } = setup(50);
+    const activation = jest.spyOn(MekanoService.prototype, 'activate').mockResolvedValue({ active: true, expiresAt: new Date('2099-01-01'), priceCop: 105000 });
+    const response = await service.createCompany({ ...request, nextPymeToken: undefined, addonCodes: ['MEKANO_TEMPLATE'] }, 'admin');
+    expect(plan.documentLimit).toBe(50);
+    expect(response.company.integrations[0].plan?.documentLimit).toBe(50);
+    expect(activation).toHaveBeenCalledTimes(1);
+    expect(nextPyme.assignDocumentPackage).not.toHaveBeenCalled();
+  });
+  it('rechaza adicionales desconocidos antes de crear la empresa', async () => {
+    const { service, request, companies } = setup();
+    await expect(service.createCompany({ ...request, addonCodes: ['INVALID'] }, 'admin')).rejects.toThrow('adicional válido');
+    expect(companies.save).not.toHaveBeenCalled();
+  });
 });

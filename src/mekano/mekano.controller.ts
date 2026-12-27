@@ -19,6 +19,11 @@ import { MekanoService, type MekanoFilters } from './mekano.service';
 @Controller('mekano')
 export class MekanoController {
   constructor(private readonly service: MekanoService) {}
+  @Get('catalog')
+  @Header('Cache-Control', 'private, no-store')
+  catalog() {
+    return this.service.catalog();
+  }
   @Get('status')
   @Header('Cache-Control', 'private, no-store')
   status(@CurrentUser() user: AuthenticatedUser) {
@@ -102,6 +107,11 @@ export class AdminMekanoController {
   @Header('Cache-Control', 'private, no-store')
   companies() {
     return this.service.adminCompanies();
+  }
+  @Get('companies/:id/status')
+  @Header('Cache-Control', 'private, no-store')
+  status(@Param('id', ParseUUIDPipe) id: string) {
+    return this.service.status(id);
   }
   @Put('companies/:id/access')
   activate(

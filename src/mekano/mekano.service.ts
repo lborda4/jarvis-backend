@@ -59,8 +59,13 @@ export class MekanoService {
       'SELECT active,expires_at,activated_at FROM mekano_company_access WHERE company_id=$1',
       [companyId],
     );
+    const [primary] = await this.db.query(
+      "SELECT EXISTS(SELECT 1 FROM integrations WHERE company_id=$1 AND active=true AND plan_id IS NOT NULL AND provider IN ('JARVIS','SIIGO')) AS has_primary_plan",
+      [companyId],
+    );
     return {
       product,
+      standalone: primary?.has_primary_plan === false,
       enabled: Boolean(
         product.active &&
         access?.active &&
@@ -526,6 +531,7 @@ export class MekanoService {
     companyId: string,
     actorId: string,
     input: { active?: unknown; renew?: unknown; requestId?: unknown },
+    transactionManager?: EntityManager,
   ) {
     const active = mekanoBoolean(input?.active, 'Producto activo');
     if (input.renew != null) mekanoBoolean(input.renew, 'Renovar');
@@ -533,7 +539,7 @@ export class MekanoService {
       throw new BadRequestException(
         'La operación necesita un identificador válido.',
       );
-    return this.db.transaction(async (manager) => {
+    const activate = async (manager: EntityManager) => {
       await manager.query(
         "SELECT pg_advisory_xact_lock(hashtext('mekano:' || $1))",
         [companyId],
@@ -606,6 +612,7 @@ export class MekanoService {
         expiresAt: expires,
         priceCop: Number(product.price_cop),
       };
-    });
+    };
+    return transactionManager ? activate(transactionManager) : this.db.transaction(activate);
   }
 }
