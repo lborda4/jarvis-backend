@@ -58,13 +58,14 @@ it('persists a missing certificate and reuses it after restarting without changi
   expect(subscriptions.assignPlan).not.toHaveBeenCalled();
 });
 
-it('uses the global token for the target company NIT when its own token is missing', async () => {
+it('does not substitute another company token when the target company token is missing', async () => {
   const { service, client, company, companies, integration } = setup();
   company.nextPymeToken = null;
-  expect((await service.listCompanies('admin')).items[0].subscriptionDueDate).toBe('2027-12-15');
-  expect(companies.findByNit).toHaveBeenCalledWith('902086460');
-  expect(client.getCertificateTerm).toHaveBeenCalledWith(company.nit, 'global-token');
-  expect(integration.jarvisCertificateTerm).toEqual(term);
+  expect((await service.listCompanies('admin')).items[0].subscriptionDueDate).toBeNull();
+  await expect(service.refreshCompanyCertificate(company.id)).rejects.toBeInstanceOf(BadRequestException);
+  expect(companies.findByNit).not.toHaveBeenCalled();
+  expect(client.getCertificateTerm).not.toHaveBeenCalled();
+  expect(integration.jarvisCertificateTerm).toBeNull();
 });
 
 it('persists and exposes the certificate for Siigo companies too', async () => {
@@ -200,12 +201,13 @@ it('performs a new provider lookup for every explicit refresh', async () => {
   expect(f.integration.jarvisCertificateTerm).toEqual(renewed);
 });
 
-it('refreshes Siigo using the configured global token when no company token exists', async () => {
-  const f = setup(); f.integration.provider = IntegrationProvider.SIIGO; f.company.nextPymeToken = null;
+it('refreshes Siigo using only the selected company token and NIT', async () => {
+  const f = setup(); f.integration.provider = IntegrationProvider.SIIGO; f.company.nextPymeToken = ' customer-token-7442 '; f.company.nit = '901987654';
   const result = await f.service.refreshCompanyCertificate(f.company.id);
   expect(result.company.integrations[0].jarvisCertificateTerm).toEqual(term);
   expect(result.company.subscriptionDueDate).toBe('2027-12-15');
-  expect(f.client.getCertificateTerm).toHaveBeenCalledWith(f.company.nit, 'global-token');
+  expect(f.client.getCertificateTerm).toHaveBeenCalledWith('901987654', 'customer-token-7442');
+  expect(f.companies.findByNit).not.toHaveBeenCalled();
 });
 
 it('surfaces a provider error and preserves the saved expiry', async () => {
@@ -266,4 +268,26 @@ it('exposes the refresh as an admin-only POST bound to the requested company', a
   const controller = new AdminController({ refreshCompanyCertificate } as never, {} as never, {} as never);
   await expect(controller.refreshCompanyCertificate('company')).resolves.toEqual({ company: { id: 'company' } });
   expect(refreshCompanyCertificate).toHaveBeenCalledWith('company');
+});
+
+it('uses the same company credential field as payroll, never the integration token or global company', async () => {
+  const f = setup();
+  f.company.nextPymeToken = ' customer-token-7442 ';
+  f.company.nit = '901987654';
+  f.integration.credentials = { token_nextpyme: 'different-integration-token' } as never;
+  await f.service.refreshCompanyCertificate(f.company.id);
+  expect(f.client.getCertificateTerm).toHaveBeenCalledWith('901987654', 'customer-token-7442');
+  expect(f.companies.findByNit).not.toHaveBeenCalled();
+});
+
+it.each(['AUTHORIZATION', 'NOT_FOUND', 'HTTP_ERROR', 'INVALID_RESPONSE', 'NETWORK_ERROR', 'INVALID_NIT'])('preserves safe certificate failure reason %s without the raw response', async certificateReason => {
+  const f = setup();
+  f.client.getCertificateTerm.mockRejectedValue(new BadGatewayException({ certificateReason, upstreamStatus: 200, message: 'private-token-and-p12' }));
+  try { await f.service.refreshCompanyCertificate(f.company.id); throw new Error('Expected failure'); }
+  catch (error) {
+    expect(error).toBeInstanceOf(BadGatewayException);
+    const response = (error as BadGatewayException).getResponse();
+    expect(response).toMatchObject({ code: 'CERTIFICATE_LOOKUP_FAILED', certificateReason, upstreamStatus: 200 });
+    expect(JSON.stringify(response)).not.toContain('private-token-and-p12');
+  }
 });

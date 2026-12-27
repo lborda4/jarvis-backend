@@ -15,6 +15,8 @@ interface ErrorResponse {
   message: string | string[];
   error?: string;
   code?: string;
+  certificateReason?: string;
+  upstreamStatus?: number;
   detail?: string;
   siigo?: unknown;
 }
@@ -64,6 +66,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
       }
       if (typeof res === 'object' && res !== null && 'code' in res) {
         body.code = String((res as Record<string, unknown>).code);
+      }
+      // Only this admin operation exposes these allowlisted diagnostics, never a raw provider response.
+      if (body.code === 'CERTIFICATE_LOOKUP_FAILED' && /^\/admin\/companies\/[^/]+\/nextpyme\/certificate\/refresh$/.test(route) && typeof res === 'object' && res !== null) {
+        const details = res as Record<string, unknown>;
+        if (typeof details.certificateReason === 'string' && ['AUTHORIZATION', 'NOT_FOUND', 'HTTP_ERROR', 'INVALID_RESPONSE', 'NETWORK_ERROR', 'INVALID_NIT', 'PROVIDER_REJECTED', 'CERTIFICATE_NOT_FOUND', 'COMPANY_NOT_FOUND', 'RATE_LIMIT'].includes(details.certificateReason)) body.certificateReason = details.certificateReason;
+        if (typeof details.upstreamStatus === 'number' && Number.isInteger(details.upstreamStatus) && details.upstreamStatus >= 100 && details.upstreamStatus <= 599) body.upstreamStatus = details.upstreamStatus;
       }
       if (typeof res === 'object' && res !== null && 'detail' in res) {
         const detail = (res as Record<string, unknown>).detail;

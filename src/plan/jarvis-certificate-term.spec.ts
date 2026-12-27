@@ -55,3 +55,28 @@ it('logs certificate failure status and stage without tokens, response bodies or
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/p12-secret|private-token|private-network-response/);
   } finally { log.mockRestore(); }
 });
+
+it('normalizes the selected company NIT and sends only its exact stored token', async () => {
+  const http = { get: jest.fn().mockReturnValue(of({ status: 200, data: response() })) };
+  const config = { get: jest.fn(() => 'https://example.test/api/ubl2.1') };
+  await new NextPymeApiClient(http as never, config as never).getCertificateTerm('900.123.456-7', ' customer-token-7442 ');
+  expect(http.get).toHaveBeenCalledWith('https://example.test/api/ubl2.1/certificates-listing/900123456', expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer customer-token-7442' }) }));
+});
+
+it.each([[401, 'AUTHORIZATION'], [403, 'AUTHORIZATION'], [404, 'NOT_FOUND'], [503, 'HTTP_ERROR'], [200, 'INVALID_RESPONSE']])('distinguishes provider status %s as %s without exposing its body', async (status, certificateReason) => {
+  const http = { get: jest.fn().mockReturnValue(of({ status, data: { success: true, certificates: [], password: 'private-p12' } })) };
+  const config = { get: jest.fn(() => 'https://example.test/api/ubl2.1') };
+  try { await new NextPymeApiClient(http as never, config as never).getCertificateTerm('900123456', 'private-company-token'); throw new Error('Expected failure'); }
+  catch (error) {
+    const result = error as { getResponse: () => unknown };
+    expect(result.getResponse()).toMatchObject({ certificateReason, upstreamStatus: status });
+    expect(JSON.stringify(result.getResponse())).not.toMatch(/private-p12|private-company-token/);
+  }
+});
+
+it('identifies the observed HTTP 200 success:false response as a provider rejection, not a parsing or token error', async () => {
+  const http = { get: jest.fn().mockReturnValue(of({ status: 200, data: { success: false, message: 'private-unrecognized-message' } })) };
+  const config = { get: jest.fn(() => 'https://example.test/api/ubl2.1') };
+  try { await new NextPymeApiClient(http as never, config as never).getCertificateTerm('901434121', 'company-token-7442'); throw new Error('Expected failure'); }
+  catch (error) { expect((error as { getResponse: () => unknown }).getResponse()).toMatchObject({ certificateReason: 'PROVIDER_REJECTED', upstreamStatus: 200 }); }
+});

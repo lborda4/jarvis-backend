@@ -1,4 +1,4 @@
-import { ArgumentsHost, BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import { ArgumentsHost, BadGatewayException, BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { HttpExceptionFilter } from './http-exception.filter';
 
 describe('errores HTTP previos al servicio de nómina', () => {
@@ -46,4 +46,12 @@ it.each(['/advisor/companies', '/advisor/catalog', '/admin/advisors/selected/com
     expect(log).toHaveBeenCalledWith(expect.stringContaining('[advisor] HTTP 400 POST ' + route + ' message='));
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/query-secret|body-secret|bearer-secret/);
   } finally { log.mockRestore(); }
+});
+
+it.each(['PROVIDER_REJECTED', 'AUTHORIZATION', 'INVALID_RESPONSE', 'CERTIFICATE_NOT_FOUND'])('preserves safe certificate reason %s through the real HTTP error filter', certificateReason => {
+  const response = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  const host = { switchToHttp: () => ({ getRequest: () => ({ method: 'POST', url: '/admin/companies/selected/nextpyme/certificate/refresh' }), getResponse: () => response }) } as unknown as ArgumentsHost;
+  new HttpExceptionFilter().catch(new BadGatewayException({ code: 'CERTIFICATE_LOOKUP_FAILED', message: 'No se pudo consultar el certificado.', certificateReason, upstreamStatus: 200, token: 'private-token', password: 'private-p12', response: 'private-response' }), host);
+  expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'CERTIFICATE_LOOKUP_FAILED', certificateReason, upstreamStatus: 200 }));
+  expect(JSON.stringify(response.json.mock.calls)).not.toMatch(/private-token|private-p12|private-response/);
 });

@@ -270,7 +270,14 @@ export class AdminService {
     try {
       await this.completeTrackingCertificate(company, item, true);
     } catch (error) {
-      if (error instanceof BadGatewayException) throw new BadGatewayException({ code: 'CERTIFICATE_LOOKUP_FAILED', message: 'No se pudo consultar el certificado. Verifica el token guardado y que la empresa tenga un certificado digital válido.' });
+      if (error instanceof BadGatewayException) {
+        const response = error.getResponse();
+        const details = typeof response === 'object' && response !== null ? response as Record<string, unknown> : {};
+        const reasons = ['AUTHORIZATION', 'NOT_FOUND', 'HTTP_ERROR', 'INVALID_RESPONSE', 'NETWORK_ERROR', 'INVALID_NIT', 'PROVIDER_REJECTED', 'CERTIFICATE_NOT_FOUND', 'COMPANY_NOT_FOUND', 'RATE_LIMIT'];
+        const certificateReason = typeof details.certificateReason === 'string' && reasons.includes(details.certificateReason) ? details.certificateReason : undefined;
+        const upstreamStatus = typeof details.upstreamStatus === 'number' && Number.isInteger(details.upstreamStatus) && details.upstreamStatus >= 100 && details.upstreamStatus <= 599 ? details.upstreamStatus : undefined;
+        throw new BadGatewayException({ code: 'CERTIFICATE_LOOKUP_FAILED', message: 'No se pudo consultar el certificado.', certificateReason, upstreamStatus });
+      }
       if (error instanceof BadRequestException || error instanceof ConflictException) throw error;
       throw new BadGatewayException({ code: 'CERTIFICATE_SAVE_FAILED', message: 'No se pudo confirmar el guardado del vencimiento. Revisa el backend y sus migraciones antes de volver a consultar.' });
     }
@@ -319,8 +326,8 @@ export class AdminService {
   }
 
   private async readJarvisCertificateTerm(nit: string, companyToken?: string | null): Promise<JarvisCertificateTerm> {
-    const token = companyToken?.trim() || (await this.companiesRepository.findByNit('902086460'))?.nextPymeToken?.trim();
-    if (!token) throw new BadRequestException('Configura el token de integración de la empresa o el token global para consultar el vencimiento del certificado.');
+    const token = companyToken?.trim();
+    if (!token) throw new BadRequestException('La empresa no tiene un token de integración guardado para consultar su certificado.');
     return this.nextPymeApiClient.getCertificateTerm(nit, token);
   }
 

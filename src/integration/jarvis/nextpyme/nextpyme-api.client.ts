@@ -1,4 +1,4 @@
-import { certificateResponseDiagnostic } from './nextpyme-certificate-diagnostic';
+import { certificateRejectionReason, certificateResponseDiagnostic } from './nextpyme-certificate-diagnostic';
 import { invoiceResponseForLog } from './nextpyme-invoice-response-log';
 import { installSharedDemoTransport } from './shared-demo-http';
 import { SharedDemoTransport } from './shared-demo-transport';
@@ -404,9 +404,10 @@ export class NextPymeApiClient {
   /** NextPyme certificates-listing accepts GET (POST returns 405). Never log its response (contains P12 passwords). */
   async getCertificateTerm(companyNit: string, companyToken: string): Promise<JarvisCertificateTerm> {
     const token = this.requireToken(companyToken);
-    const nit = String(companyNit ?? '').trim().split('-')[0];
-    if (!/^\d{5,15}$/.test(nit)) throw new BadGatewayException('El NIT de la empresa no es válido para consultar su certificado digital.');
+    const nit = String(companyNit ?? '').trim().split('-')[0].replace(/[.\s]/g, '');
+    if (!/^\d{5,15}$/.test(nit)) throw new BadGatewayException({ message: 'El NIT de la empresa no es válido para consultar su certificado digital.', certificateReason: 'INVALID_NIT' });
     let responseStatus: number | undefined;
+    let rejectionReason: string | undefined;
     let diagnostic: ReturnType<typeof certificateResponseDiagnostic> | undefined;
     try {
       const response = await firstValueFrom(this.httpService.get<unknown>(`${this.getBaseUrl()}/certificates-listing/${nit}`, {
@@ -414,14 +415,18 @@ export class NextPymeApiClient {
       }));
       responseStatus = response.status;
       if (response.status < 200 || response.status >= 300) throw new Error('Certificate lookup rejected');
+      if (response.data && typeof response.data === 'object' && 'success' in response.data && response.data.success === false) rejectionReason = certificateRejectionReason(response.data);
       try { return parseJarvisCertificateTerm(response.data); }
       catch (error) { diagnostic = certificateResponseDiagnostic(response.data); throw error; }
     } catch (error) {
-      const reason = responseStatus === undefined ? 'network-error' : responseStatus < 200 || responseStatus >= 300 ? 'http-error' : 'invalid-certificate';
+      const reason = responseStatus === undefined ? 'network-error' : responseStatus < 200 || responseStatus >= 300 ? 'http-error' : rejectionReason ? 'provider-rejected' : 'invalid-certificate';
       // Never log the response: certificates-listing can include P12 passwords.
       this.logger.warn(`[certificate] nit=${nit} status=${responseStatus ?? 'none'} reason=${reason}${diagnostic ? ' detail=' + JSON.stringify(diagnostic) : ''}`);
-      if (error instanceof BadGatewayException) throw error;
-      throw new BadGatewayException('No se pudo consultar la vigencia del certificado digital en NextPyme. No se asignó el plan. Intenta nuevamente.');
+      const certificateReason = responseStatus === undefined ? 'NETWORK_ERROR'
+        : responseStatus === 401 || responseStatus === 403 ? 'AUTHORIZATION'
+        : responseStatus === 404 ? 'NOT_FOUND'
+        : responseStatus < 200 || responseStatus >= 300 ? 'HTTP_ERROR' : rejectionReason ?? 'INVALID_RESPONSE';
+      throw new BadGatewayException({ message: 'No se pudo consultar la vigencia del certificado digital.', certificateReason, upstreamStatus: responseStatus });
     }
   }
 

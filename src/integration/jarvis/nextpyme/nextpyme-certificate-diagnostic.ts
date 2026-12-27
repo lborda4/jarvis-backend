@@ -25,6 +25,19 @@ function describeCertificate(value: unknown) {
   return { type: 'object', dates };
 }
 
+/** Classify only known rejection phrases; never return the provider's text. */
+export function certificateRejectionReason(value: unknown): string {
+  const root = record(value);
+  if (root?.success !== false) return 'UNSPECIFIED';
+  const text = [root.message, root.error].filter((item): item is string => typeof item === 'string').join(' ').slice(0, 2000);
+  if (/unauthori[sz]ed|unauthenticated|no autorizado|sin autorizaci[oó]n/i.test(text) || /token/i.test(text) && /inv[aá]lid|expir|vencid|permiso|no v[aá]lid/i.test(text)) return 'AUTHORIZATION';
+  if (/too many requests|rate limit|demasiadas solicitudes/i.test(text)) return 'RATE_LIMIT';
+  const missing = /not found|does not exist|missing|no existe|no hay|no tiene|no se (?:ha |han )?encontr|no se encuentr/i.test(text);
+  if (missing && /certificad|certificate/i.test(text)) return 'CERTIFICATE_NOT_FOUND';
+  if (missing && /empresa|company|compa[nñ][ií]a/i.test(text)) return 'COMPANY_NOT_FOUND';
+  return 'PROVIDER_REJECTED';
+}
+
 function describeEnvelope(value: unknown) {
   const root = record(value);
   if (!root) return { type: type(value) };
@@ -33,6 +46,7 @@ function describeEnvelope(value: unknown) {
   const result = {
     type: 'object',
     successType: type(success),
+    ...(success === false ? { rejectionReason: certificateRejectionReason(value) } : {}),
     success: typeof success === 'boolean' || success === 'true' || success === 'false' || success === 0 || success === 1 ? success : undefined,
     certificatesType: type(certificates),
     count: Array.isArray(certificates) ? certificates.length : undefined,
