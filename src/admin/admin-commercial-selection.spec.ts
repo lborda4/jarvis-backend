@@ -127,7 +127,7 @@ it('consulta el certificado en cada asignación, incluso al seleccionar otra vez
   const { service, nextPyme } = setup();
   const first = await service.updateIntegrationSubscription('company-a', IntegrationProvider.JARVIS, { planId: 'combo', topUpCodes: [] }, 'admin');
   expect(nextPyme.getCertificateTerm).toHaveBeenCalledTimes(1);
-  expect(nextPyme.getCertificateTerm).toHaveBeenCalledWith('900123456', 'company-token');
+  expect(nextPyme.getCertificateTerm).toHaveBeenCalledWith('900123456', 'root-token');
   const topUp = await service.updateIntegrationSubscription('company-a', IntegrationProvider.JARVIS, { topUpCodes: ['documents_10'] }, 'admin');
   expect(nextPyme.getCertificateTerm).toHaveBeenCalledTimes(1);
   expect(topUp.integration.jarvisCertificateTerm).toEqual(first.integration.jarvisCertificateTerm);

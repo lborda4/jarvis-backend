@@ -73,7 +73,7 @@ function fixture() {
     { available: false } as never,
     nextPyme as never,
   );
-  return { service, company, stored, nextPyme, integrations, companies };
+  return { service, company, stored, nextPyme, integrations, companies, issuer };
 }
 
 it('obtiene y persiste el vencimiento faltante y no vuelve a consultar al entrar otra vez', async () => {
@@ -87,7 +87,7 @@ it('obtiene y persiste el vencimiento faltante y no vuelve a consultar al entrar
   expect(result.subscriptions[0].access.expiresAt).toBe(term.endsAt);
   expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledWith(
     '900123456',
-    'company-token',
+    'issuer-token',
   );
   expect(f.integrations.update).toHaveBeenCalledWith('integration', {
     jarvisCertificateTerm: term,
@@ -109,7 +109,7 @@ it('consulta el certificado aunque el plan calcule un aniversario desde la creac
   const f = fixture();
   f.stored.plan.commercialTerms = { billingMonths: 12, modules: ['BILLING'], employeeLimit: null };
   const result = await f.service.overview('company');
-  expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledWith('900123456', 'company-token');
+  expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledWith('900123456', 'issuer-token');
   expect(result.subscriptions[0].access.expiresAt).toBe(term.endsAt);
   expect(f.integrations.update).toHaveBeenCalledWith('integration', { jarvisCertificateTerm: term });
 });
@@ -172,4 +172,11 @@ it('no consulta certificados reales en la empresa demo', async () => {
   f.company.isDemo = true;
   await f.service.overview('company');
   expect(f.nextPyme.getCertificateTerm).not.toHaveBeenCalled();
+});
+
+it('never uses the customer token when the Jarvis issuer token is missing', async () => {
+  const f = fixture(); f.issuer.nextPymeToken = '';
+  expect((await f.service.overview('company')).subscriptions[0].access.expiresAt).toBeNull();
+  expect(f.nextPyme.getCertificateTerm).not.toHaveBeenCalled();
+  expect(f.integrations.update).not.toHaveBeenCalled();
 });

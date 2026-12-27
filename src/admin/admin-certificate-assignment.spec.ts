@@ -9,7 +9,7 @@ function setup(provider = IntegrationProvider.JARVIS) {
   const subscriptions = { resolveIncludedDocumentTypes: () => [], assignPlan: jest.fn().mockResolvedValue(integration), updateSubscriptionStatus: jest.fn() };
   const client = { getCertificateTerm: jest.fn().mockResolvedValue(term) };
   const service = new AdminService({} as never,
-    { findById: async () => ({ nit: '900123456', nextPymeToken: 'company-token' }) } as never,
+    { findById: async () => ({ nit: '900123456', nextPymeToken: 'company-token' }), findByNit: async () => ({ nextPymeToken: 'global-token' }) } as never,
     { findById: async () => plan } as never,
     { findByCompanyAndProviderWithPlan: async () => integration } as never,
     subscriptions as never, {} as never, {} as never, client as never);
@@ -20,6 +20,7 @@ it('también consulta al asignar un plan Jarvis por el endpoint sin selección d
   const { service, subscriptions, client, term } = setup();
   await service.updateIntegrationSubscription('company', IntegrationProvider.JARVIS, { planId: 'plan' }, 'admin');
   expect(client.getCertificateTerm).toHaveBeenCalledTimes(1);
+  expect(client.getCertificateTerm).toHaveBeenCalledWith('900123456', 'global-token');
   expect(subscriptions.assignPlan).toHaveBeenCalledWith(expect.objectContaining({ planId: 'plan', jarvisCertificateTerm: term }));
 });
 

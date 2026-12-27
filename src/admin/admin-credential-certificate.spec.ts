@@ -16,7 +16,7 @@ function setup() {
   const db: any = { transaction: (work: any) => work(manager) };
   const nextPyme = { getCertificateTerm: jest.fn().mockResolvedValue(term), configureProductionEnvironment: jest.fn(), configureBillingEnvironment: jest.fn() };
   const subscriptions = { resolveIncludedDocumentTypes: () => [], assignPlan: jest.fn() };
-  const service = new AdminService(db, { findById: async () => company } as never, {} as never, {} as never, subscriptions as never, {} as never, {} as never, nextPyme as never);
+  const service = new AdminService(db, { findById: async () => company, findByNit: async () => ({ nextPymeToken: 'global-token' }) } as never, {} as never, {} as never, subscriptions as never, {} as never, {} as never, nextPyme as never);
   return { service, company, integration, companies, integrations, nextPyme, subscriptions };
 }
 
@@ -29,7 +29,7 @@ it.each(['token', 'software', 'advisor'])('persists the certificate when saving 
   if (field === 'software') await f.service.updateIdSoftware('client', { idSoftware: ' new-software ' }, 'admin');
   if (field === 'advisor') await f.service.updateAdvisorClientCredentials('client', 'advisor', { nextPymeToken: 'new-token', idSoftware: 'new-software' });
   expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledTimes(1);
-  expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledWith('901485265', field === 'software' ? 'old-token' : 'new-token');
+  expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledWith('901485265', 'global-token');
   expect(f.integrations.save).toHaveBeenCalledWith(expect.objectContaining({ jarvisCertificateTerm: term }));
   expect(subscriptionAccess(f.integration, new Date('2026-12-25T15:00:00Z'))).toMatchObject({ expiresAt: new Date(term.endsAt).toISOString(), expired: false, daysRemaining: 7 });
   expect(subscriptionAccess(f.integration, new Date(term.endsAt))).toMatchObject({ expiresAt: new Date(term.endsAt).toISOString(), expired: true, canWrite: false });
@@ -50,25 +50,25 @@ it.each(['token', 'software', 'advisor'])('does not persist credentials or a gue
   expect(f.integrations.save).not.toHaveBeenCalled();
 });
 
-it('waits for both credentials, regardless of their entry order', async () => {
-  const f = setup(); f.integration.credentials = {};
-  await f.service.updateNextPymeToken('client', { nextPymeToken: 'new-token' }, 'admin');
-  expect(f.nextPyme.getCertificateTerm).not.toHaveBeenCalled();
-  await f.service.updateIdSoftware('client', { idSoftware: 'software' }, 'admin');
-  expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledWith('901485265', 'new-token');
-  const g = setup(); g.company.nextPymeToken = null;
-  await g.service.updateIdSoftware('client', { idSoftware: 'software' }, 'admin');
-  expect(g.nextPyme.getCertificateTerm).not.toHaveBeenCalled();
-  await g.service.updateNextPymeToken('client', { nextPymeToken: 'token' }, 'admin');
-  expect(g.nextPyme.getCertificateTerm).toHaveBeenCalledWith('901485265', 'token');
+it.each(['JARVIS', 'SIIGO'])('fetches and saves expiry on the first token save without software ID (%s)', async provider => {
+  const f = setup(); f.integration.provider = provider; f.integration.credentials = {}; f.company.nextPymeToken = null;
+  await f.service.updateNextPymeToken('client', { nextPymeToken: 'new-customer-token' }, 'admin');
+  expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledWith('901485265', 'global-token');
+  expect(f.company.nextPymeToken).toBe('new-customer-token');
+  expect(f.integration.jarvisCertificateTerm).toEqual(term);
+  expect(f.integrations.save).toHaveBeenCalledWith(expect.objectContaining({ jarvisCertificateTerm: term }));
 });
 
-it('clears the old certificate when the token is removed and leaves SIIGO credentials independent', async () => {
+it('fetches expiry when an advisor saves the first token without software ID', async () => {
+  const f = setup(); f.integration.provider = 'SIIGO'; f.integration.credentials = {}; f.company.nextPymeToken = null;
+  await f.service.updateAdvisorClientCredentials('client', 'advisor', { nextPymeToken: 'new-customer-token' });
+  expect(f.nextPyme.getCertificateTerm).toHaveBeenCalledWith('901485265', 'global-token');
+  expect(f.integration.jarvisCertificateTerm).toEqual(term);
+});
+
+it('does not query certificates when the customer token is removed', async () => {
   const f = setup(); f.integration.jarvisCertificateTerm = term;
   await f.service.updateNextPymeToken('client', { nextPymeToken: null }, 'admin');
   expect(f.integration.jarvisCertificateTerm).toBeNull();
   expect(f.nextPyme.getCertificateTerm).not.toHaveBeenCalled();
-  const g = setup(); g.integration.provider = 'SIIGO';
-  await g.service.updateIdSoftware('client', { idSoftware: 'software' }, 'admin');
-  expect(g.nextPyme.getCertificateTerm).not.toHaveBeenCalled();
 });

@@ -325,9 +325,10 @@ export class AdminService {
     }, jarvisToken) };
   }
 
-  private async readJarvisCertificateTerm(nit: string, companyToken?: string | null): Promise<JarvisCertificateTerm> {
-    const token = companyToken?.trim();
-    if (!token) throw new BadRequestException('La empresa no tiene un token de integración guardado para consultar su certificado.');
+  private async readJarvisCertificateTerm(nit: string): Promise<JarvisCertificateTerm> {
+    const jarvis = await this.companiesRepository.findByNit('902086460');
+    const token = jarvis?.nextPymeToken?.trim();
+    if (!token) throw new BadRequestException('Configura el token de NextPyme de JARVIS COLOMBIA S.A.S. (NIT 902086460) para consultar certificados.');
     return this.nextPymeApiClient.getCertificateTerm(nit, token);
   }
 
@@ -461,12 +462,14 @@ export class AdminService {
           integration.credentials = credentials;
         }
       }
-      const jarvis = targets.find(item => item.provider === IntegrationProvider.JARVIS);
       const credentialsChanged = Boolean(token) || input.idSoftware !== undefined;
-      if (credentialsChanged && jarvis) jarvis.jarvisCertificateTerm = await this.readCredentialCertificate(company, targets);
+      if (credentialsChanged) {
+        const term = await this.readCredentialCertificate(company, targets);
+        for (const integration of targets) integration.jarvisCertificateTerm = term;
+      }
       if (email !== undefined) await assignWelcomeEmail(manager, company, email);
       if (token || email !== undefined) await companies.save(company);
-      for (const integration of targets) if (input.idSoftware !== undefined || (credentialsChanged && integration === jarvis)) await integrations.save(integration);
+      for (const integration of targets) if (credentialsChanged) await integrations.save(integration);
     }));
     return { message: 'Configuración del cliente guardada.' };
   }
@@ -556,7 +559,7 @@ export class AdminService {
       if (integration?.plan) {
         if (request.expectedJarvisCycleId !== undefined && request.expectedJarvisCycleId !== (integration.jarvisDocumentCycle?.id ?? null))
           throw new ConflictException('El plan cambió. Actualiza el seguimiento antes de registrar el pago.');
-        const term = before.nextPymeToken ? await this.readJarvisCertificateTerm(before.nit, before.nextPymeToken) : null;
+        const term = await this.readJarvisCertificateTerm(before.nit);
         if (term && (new Date() < new Date(term.startsAt) || new Date() >= new Date(term.endsAt)))
           throw new BadRequestException('Renueva el certificado digital para habilitar el nuevo período del plan Jarvis.');
         const plan = selectedPlans.find(item => item.provider === IntegrationProvider.JARVIS) ?? integration.plan;
@@ -1005,9 +1008,8 @@ export class AdminService {
   }
 
   private async readCredentialCertificate(company: Company, targets: Integration[]): Promise<JarvisCertificateTerm | null> {
-    const jarvis = targets.find(item => item.provider === IntegrationProvider.JARVIS);
-    if (company.isDemo || !jarvis || !company.nextPymeToken?.trim() || !this.credentialField(jarvis.credentials, 'id_software', 'idSoftware')) return null;
-    try { return await this.nextPymeApiClient.getCertificateTerm(company.nit, company.nextPymeToken.trim()); }
+    if (company.isDemo || !targets.length || !company.nextPymeToken?.trim()) return null;
+    try { return await this.readJarvisCertificateTerm(company.nit); }
     catch { throw new BadGatewayException('No se pudo consultar el vencimiento del certificado digital en NextPyme. No se guardó la configuración. Intenta nuevamente.'); }
   }
 
@@ -1039,11 +1041,10 @@ export class AdminService {
         else delete credentials.id_software;
         integration.credentials = credentials;
       }
-      const jarvis = targets.find(item => item.provider === IntegrationProvider.JARVIS);
       const term = await this.readCredentialCertificate(company, targets);
-      if (jarvis) jarvis.jarvisCertificateTerm = term;
+      for (const integration of targets) integration.jarvisCertificateTerm = term;
       if (input.nextPymeToken !== undefined) await companies.save(company);
-      for (const integration of targets) if (integration === jarvis || input.idSoftware !== undefined) await integrations.save(integration);
+      for (const integration of targets) await integrations.save(integration);
       company.integrations = all;
       return company;
     }));
@@ -1202,7 +1203,7 @@ export class AdminService {
       planSaleTerms(await this.requirePlanForProvider(planId, provider, provider));
     if (planId && provider === IntegrationProvider.JARVIS) {
       await this.requirePlanForProvider(planId, IntegrationProvider.JARVIS, 'Jarvis');
-      certificateTerm = await this.readJarvisCertificateTerm(company.nit, company.nextPymeToken);
+      certificateTerm = await this.readJarvisCertificateTerm(company.nit);
     }
 
     if (hasDocumentTypes) {
@@ -1270,7 +1271,7 @@ export class AdminService {
       if (!certificateCompany) throw new NotFoundException('Empresa no encontrada.');
       if (certificateCompany.advisorId && !(certificateCompany.commercialActivity ?? []).some(item => item.kind === 'PAYMENT'))
         return this.updatePendingJarvisPlan(companyId, request);
-      certificateTerm = await this.readJarvisCertificateTerm(certificateCompany.nit, certificateCompany.nextPymeToken);
+      certificateTerm = await this.readJarvisCertificateTerm(certificateCompany.nit);
     }
     await this.dataSource.transaction(async manager => {
       const companies = manager.getRepository(Company);
@@ -1505,7 +1506,7 @@ export class AdminService {
     // Coalesce lookup AND persistence; empty responses are retried after the short failure TTL.
     const key = createHash('sha256').update(JSON.stringify([company.id, company.nit, company.nextPymeToken])).digest('hex');
     const load = async (): Promise<Array<{ id: string; term: JarvisCertificateTerm }>> => {
-      const term = await this.readJarvisCertificateTerm(company.nit, company.nextPymeToken);
+      const term = await this.readJarvisCertificateTerm(company.nit);
       return await this.dataSource.transaction(async manager => {
         const current = await manager.getRepository(Company).findOne({
           where: { id: company.id }, lock: { mode: 'pessimistic_write' },

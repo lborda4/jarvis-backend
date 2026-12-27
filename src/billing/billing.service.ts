@@ -181,7 +181,6 @@ export class BillingService {
   ): Promise<void> {
     try {
       const token =
-        company.nextPymeToken?.trim() ||
         (
           await this.db
             .getRepository(Company)

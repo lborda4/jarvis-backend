@@ -54,18 +54,25 @@ it('persists a missing certificate and reuses it after restarting without changi
   expect(detail.company.subscriptionDueDate).toBe('2027-12-15');
   expect(subscriptionAccess(integration, new Date('2026-12-27T12:00:00Z')).expiresAt).toBe(new Date(term.endsAt).toISOString());
   expect(client.getCertificateTerm).toHaveBeenCalledTimes(1);
-  expect(client.getCertificateTerm).toHaveBeenCalledWith(company.nit, 'company-token');
+  expect(client.getCertificateTerm).toHaveBeenCalledWith(company.nit, 'global-token');
   expect(subscriptions.assignPlan).not.toHaveBeenCalled();
 });
 
-it('does not substitute another company token when the target company token is missing', async () => {
+it('uses the Jarvis token for the target NIT even when the target has no token', async () => {
   const { service, client, company, companies, integration } = setup();
   company.nextPymeToken = null;
-  expect((await service.listCompanies('admin')).items[0].subscriptionDueDate).toBeNull();
-  await expect(service.refreshCompanyCertificate(company.id)).rejects.toBeInstanceOf(BadRequestException);
-  expect(companies.findByNit).not.toHaveBeenCalled();
+  expect((await service.listCompanies('admin')).items[0].subscriptionDueDate).toBe('2027-12-15');
+  await service.refreshCompanyCertificate(company.id);
+  expect(companies.findByNit).toHaveBeenCalledWith('902086460');
+  expect(client.getCertificateTerm).toHaveBeenCalledWith(company.nit, 'global-token');
+  expect(integration.jarvisCertificateTerm).toEqual(term);
+});
+
+it('never falls back to the customer token when the Jarvis token is missing', async () => {
+  const { service, client, company, companies } = setup();
+  companies.findByNit.mockResolvedValue(null);
+  await expect(service.refreshCompanyCertificate(company.id)).rejects.toThrow('JARVIS COLOMBIA');
   expect(client.getCertificateTerm).not.toHaveBeenCalled();
-  expect(integration.jarvisCertificateTerm).toBeNull();
 });
 
 it('persists and exposes the certificate for Siigo companies too', async () => {
@@ -201,13 +208,13 @@ it('performs a new provider lookup for every explicit refresh', async () => {
   expect(f.integration.jarvisCertificateTerm).toEqual(renewed);
 });
 
-it('refreshes Siigo using only the selected company token and NIT', async () => {
+it('refreshes Siigo using the Jarvis token and the selected company NIT', async () => {
   const f = setup(); f.integration.provider = IntegrationProvider.SIIGO; f.company.nextPymeToken = ' customer-token-7442 '; f.company.nit = '901987654';
   const result = await f.service.refreshCompanyCertificate(f.company.id);
   expect(result.company.integrations[0].jarvisCertificateTerm).toEqual(term);
   expect(result.company.subscriptionDueDate).toBe('2027-12-15');
-  expect(f.client.getCertificateTerm).toHaveBeenCalledWith('901987654', 'customer-token-7442');
-  expect(f.companies.findByNit).not.toHaveBeenCalled();
+  expect(f.client.getCertificateTerm).toHaveBeenCalledWith('901987654', 'global-token');
+  expect(f.companies.findByNit).toHaveBeenCalledWith('902086460');
 });
 
 it('surfaces a provider error and preserves the saved expiry', async () => {
@@ -270,14 +277,14 @@ it('exposes the refresh as an admin-only POST bound to the requested company', a
   expect(refreshCompanyCertificate).toHaveBeenCalledWith('company');
 });
 
-it('uses the same company credential field as payroll, never the integration token or global company', async () => {
+it('uses only the Jarvis token, never the customer or integration token', async () => {
   const f = setup();
   f.company.nextPymeToken = ' customer-token-7442 ';
   f.company.nit = '901987654';
   f.integration.credentials = { token_nextpyme: 'different-integration-token' } as never;
   await f.service.refreshCompanyCertificate(f.company.id);
-  expect(f.client.getCertificateTerm).toHaveBeenCalledWith('901987654', 'customer-token-7442');
-  expect(f.companies.findByNit).not.toHaveBeenCalled();
+  expect(f.client.getCertificateTerm).toHaveBeenCalledWith('901987654', 'global-token');
+  expect(f.companies.findByNit).toHaveBeenCalledWith('902086460');
 });
 
 it.each(['AUTHORIZATION', 'NOT_FOUND', 'HTTP_ERROR', 'INVALID_RESPONSE', 'NETWORK_ERROR', 'INVALID_NIT'])('preserves safe certificate failure reason %s without the raw response', async certificateReason => {
