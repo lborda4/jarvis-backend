@@ -238,7 +238,7 @@ describe('Plantilla Mekano: generación y numeración', () => {
     );
     expect(
       query.mock.calls.some(([sql]) =>
-        /UPDATE (plans|integrations|purchase_download_accounts|purchase_download_documents)/.test(
+        /UPDATE (plans|integrations|purchase_download_accounts|mekano_documents)/.test(
           sql,
         ),
       ),

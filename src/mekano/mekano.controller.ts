@@ -9,7 +9,11 @@ import {
   Put,
   Query,
   UseGuards,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MekanoImportService } from './mekano-import.service';
 import { AdminGuard } from '../admin/guards/admin.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { getAuthenticatedCompanyId } from '../auth/helpers/authenticated-company.helper';
@@ -18,7 +22,17 @@ import { MekanoService, type MekanoFilters } from './mekano.service';
 
 @Controller('mekano')
 export class MekanoController {
-  constructor(private readonly service: MekanoService) {}
+  constructor(private readonly service: MekanoService, private readonly importer: MekanoImportService) {}
+  @Post('import')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  importFile(@CurrentUser() user: AuthenticatedUser, @UploadedFile() file?: Express.Multer.File) {
+    return this.importer.start(getAuthenticatedCompanyId(user), file);
+  }
+  @Get('imports')
+  @Header('Cache-Control', 'private, no-store')
+  imports(@CurrentUser() user: AuthenticatedUser) { return this.importer.jobs(getAuthenticatedCompanyId(user)); }
+  @Post('imports/:id/retry')
+  retry(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) { return this.importer.retry(getAuthenticatedCompanyId(user), id); }
   @Get('catalog')
   @Header('Cache-Control', 'private, no-store')
   catalog() {

@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { MekanoController, AdminMekanoController } from './mekano.controller';
+import { MekanoImportService } from './mekano-import.service';
 import { MekanoService } from './mekano.service';
 import { AdminGuard } from '../admin/guards/admin.guard';
 import { UsersRepository } from '../auth/repositories/users.repository';
@@ -12,6 +13,7 @@ const other = '22222222-2222-4222-8222-222222222222';
 describe('Plantilla Mekano: límites HTTP', () => {
   let app: INestApplication;
   let admin = false;
+  const importer = { start: jest.fn().mockResolvedValue({id: own}), jobs: jest.fn().mockResolvedValue([]), retry: jest.fn().mockResolvedValue({id: own}) };
   const service = {
     status: jest.fn().mockResolvedValue({ enabled: false }),
     saveSettings: jest.fn().mockResolvedValue({ saved: true }),
@@ -23,6 +25,7 @@ describe('Plantilla Mekano: límites HTTP', () => {
       controllers: [MekanoController, AdminMekanoController],
       providers: [
         AdminGuard,
+        { provide: MekanoImportService, useValue: importer },
         { provide: MekanoService, useValue: service },
         {
           provide: UsersRepository,
@@ -52,6 +55,14 @@ describe('Plantilla Mekano: límites HTTP', () => {
   });
   afterAll(async () => {
     await app.close();
+  });
+  it('uses the authenticated company for uploaded files, progress and retries', async () => {
+    await request(app.getHttpServer()).post('/mekano/import').field('companyId', other).attach('file', Buffer.from('fixture'), 'dian.xlsx').expect(201);
+    expect(importer.start).toHaveBeenCalledWith(own, expect.objectContaining({ originalname: 'dian.xlsx' }));
+    await request(app.getHttpServer()).get('/mekano/imports?companyId='+other).expect(200);
+    expect(importer.jobs).toHaveBeenCalledWith(own);
+    await request(app.getHttpServer()).post('/mekano/imports/'+own+'/retry').send({companyId:other}).expect(201);
+    expect(importer.retry).toHaveBeenCalledWith(own,own);
   });
   it('ignora la empresa de la consulta y usa la de la sesión', async () => {
     await request(app.getHttpServer())

@@ -270,7 +270,7 @@ export class MekanoService {
   ) {
     return this.write(companyId, async (manager) => {
       const [doc] = await manager.query(
-        'SELECT id FROM purchase_download_documents WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL',
+        'SELECT id FROM mekano_documents WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL',
         [companyId, id],
       );
       if (!doc)
@@ -352,7 +352,7 @@ export class MekanoService {
     await this.access(companyId);
     const { sql, args } = this.filters(companyId, input);
     const [count] = await this.db.query(
-      `SELECT count(*)::int AS total FROM purchase_download_documents WHERE ${sql}`,
+      `SELECT count(*)::int AS total FROM mekano_documents WHERE ${sql}`,
       args,
     );
     const limit = 20,
@@ -361,7 +361,7 @@ export class MekanoService {
         Math.max(1, Math.ceil(count.total / limit)),
       );
     const sources = await this.db.query(
-      `SELECT id,detail FROM purchase_download_documents WHERE ${sql} ORDER BY issue_date DESC NULLS LAST,id LIMIT 20 OFFSET $5`,
+      `SELECT id,detail FROM mekano_documents WHERE ${sql} ORDER BY issue_date DESC NULLS LAST,id LIMIT 20 OFFSET $5`,
       [...args, (page - 1) * limit],
     );
     const result = await this.reviews(companyId, sources);
@@ -402,7 +402,7 @@ export class MekanoService {
     manager = this.db.manager,
   ) {
     const rows: MekanoSource[] = await manager.query(
-      'SELECT id,detail FROM purchase_download_documents WHERE company_id=$1 AND id=ANY($2::uuid[]) AND deleted_at IS NULL ORDER BY issue_date,id FOR SHARE',
+      'SELECT id,detail FROM mekano_documents WHERE company_id=$1 AND id=ANY($2::uuid[]) AND deleted_at IS NULL ORDER BY issue_date,id FOR SHARE',
       [companyId, ids],
     );
     if (rows.length !== ids.length)
