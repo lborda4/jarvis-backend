@@ -16,7 +16,7 @@ it('resuelve los códigos del proveedor del soporte antes de emitir, sin tomar l
   const service = new JarvisSupportDocumentSendService({} as never,
     { requireById: jest.fn().mockResolvedValue({ electronicDocumentType: ElectronicDocumentType.SUPPORT_DOCUMENT, payload: { supplier: { documentNumber: '900123456', documentType: 'NIT' }, invoice: { issueDate: '2026-09-16', currency: 'COP' } } }) } as never,
     { findByCompanyAndProvider: jest.fn().mockResolvedValue({ credentials: { tax_responsibility: 'R-99-PN', vat_regime: 'vat_responsible' } }) } as never,
-    { findByCompanyAndDocument: jest.fn().mockResolvedValue({ taxRegime: '49', typeRegimeId: 1, taxResponsibility: 'O-13', municipalityId: 149 }) } as never,
+    { cacheDocumentIdentificationId: jest.fn().mockResolvedValue(undefined), findByCompanyAndDocument: jest.fn().mockResolvedValue({ taxRegime: '49', typeRegimeId: 1, taxResponsibility: 'O-13', municipalityId: 149 }) } as never,
     { findById: jest.fn().mockResolvedValue({ name: 'Emisor' }) } as never,
     { withJarvisQuotaLock: jest.fn(), assertCanCreateDocuments: jest.fn() } as never, {} as never, catalog as never, {} as never);
   await expect(service.sendSupportDocument({ documentId: 'doc' } as never, 'company-1')).rejects.toBe(stop);
@@ -55,6 +55,7 @@ function setup(
     getSupportDocumentTypeId: () => 11,
     resolveLiabilityId: jest.fn().mockResolvedValue(117),
     resolveCurrencyId: jest.fn().mockResolvedValue(35),
+      resolveDocumentIdentificationId: jest.fn(async (type: string) => ({ NIT: 6, CC: 3, CE: 5, PA: 7 }[type] ?? 808)),
     resolveMunicipalityId: jest.fn().mockResolvedValue(149),
     resolveRegimeId: jest.fn().mockResolvedValue(1),
   };
@@ -82,11 +83,11 @@ function setup(
     }),
   };
   const draftNumbering = { lastReserved: jest.fn().mockResolvedValue(0), claim: jest.fn().mockResolvedValue({ prefix: 'FVJ', number: 1, formNumber: '18764113677438', status: 'SENDING' }), complete: jest.fn(), fail: jest.fn() };
-  const findThirdParty = jest.fn().mockResolvedValue({ checkDigit: '1', ...tercero });
+  const findThirdParty = jest.fn(async (_company: string, documentType: string) => ({ checkDigit: '1', documentType, ...tercero }));
   const service = new JarvisInvoiceSendService(
     dataSource as never,
     integrations as never,
-    { findByCompanyAndDocument: findThirdParty } as never,
+    { cacheDocumentIdentificationId: jest.fn().mockResolvedValue(undefined), findByCompanyAndDocument: findThirdParty } as never,
     companies as never, issuerClient as never, catalog as never, numbering as never, history as never,
     siigoNumbering as never, invoicePdf as never, plans as never, draftNumbering as never,
   );
@@ -1327,4 +1328,19 @@ it('confirma DIAN antes de esperar la respuesta del correo', async () => {
   expect(draftNumbering.complete).toHaveBeenCalled();
   finishEmail({ success: true });
   await expect(pending).resolves.toMatchObject({ success: true, emailSent: true });
+});
+
+it('sends the actual catalog ID for an additional document code instead of falling back to NIT',async()=>{
+  const {service,request,client,catalog}=setup('company-token',{name:'Persona',documentNumber:'12345678',municipalityId:149,typeRegimeId:1,documentType:'48'});
+  catalog.resolveDocumentIdentificationId.mockResolvedValue(808);
+  await service.createAndSendInvoice({...request,customerDocumentType:'48'},'company-1');
+  expect(catalog.resolveDocumentIdentificationId).toHaveBeenCalledWith('48','company-1');
+  expect(client.createInvoice.mock.calls[0][0].customer.type_document_identification_id).toBe(808);
+});
+
+it('uses the saved provider ID on invoices without resolving the type text again',async()=>{
+  const {service,request,client,catalog}=setup('company-token',{name:'Persona',documentNumber:'12345678',municipalityId:149,typeRegimeId:1,documentType:'48',typeDocumentIdentificationId:808});
+  await service.createAndSendInvoice({...request,customerDocumentType:'48'},'company-1');
+  expect(client.createInvoice.mock.calls[0][0].customer.type_document_identification_id).toBe(808);
+  expect(catalog.resolveDocumentIdentificationId).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+import { terceroDocumentIdentificationId } from './helpers/tercero-document-identification-id';
 import { invoiceResponseForLog } from './nextpyme/nextpyme-invoice-response-log';
 import { creditUnlimitedNote } from './helpers/unlimited-note-credit';
 import { withBillingOperation } from './helpers/jarvis-billing-operation';
@@ -66,12 +67,6 @@ import { captureIssuedSnapshot } from './helpers/jarvis-issued-snapshot.helper';
 import { JarvisCredentials } from '../interfaces/integration-credentials.interface';
 import { normalizePurchaseOrder } from './helpers/jarvis-purchase-order.helper';
 
-const DOCUMENT_TYPE_IDENTIFICATION_FALLBACK: Record<string, number> = {
-  [JarvisDocumentType.CC]: 3,
-  [JarvisDocumentType.CE]: 5,
-  [JarvisDocumentType.NIT]: 6,
-  [JarvisDocumentType.PA]: 7,
-};
 
 /** Emite facturas de venta y registra los envios aceptados en el historial de la empresa. */
 @Injectable()
@@ -594,7 +589,7 @@ export class JarvisInvoiceSendService {
               email:
                 tercero.email || credentials.email || 'sin-email@example.com',
               type_document_identification_id:
-                DOCUMENT_TYPE_IDENTIFICATION_FALLBACK[documentType] ?? 6,
+                await terceroDocumentIdentificationId(tercero, companyId, this.nextPymeMasterCatalogService, this.jarvisTercerosRepository),
               type_organization_id: organizationTypeId,
               municipality_id: municipalityId,
               type_liability_id: liabilityId,

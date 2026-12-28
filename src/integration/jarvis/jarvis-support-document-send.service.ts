@@ -1,3 +1,4 @@
+import { terceroDocumentIdentificationId } from './helpers/tercero-document-identification-id';
 import {
   BadGatewayException,
   BadRequestException,
@@ -54,12 +55,6 @@ import type {
   SupportDocumentExcelRow,
 } from '../../electronic-document/interfaces/support-document-import.interface';
 
-const DOCUMENT_TYPE_IDENTIFICATION_FALLBACK: Record<string, number> = {
-  [JarvisDocumentType.CC]: 3,
-  [JarvisDocumentType.CE]: 5,
-  [JarvisDocumentType.NIT]: 6,
-  [JarvisDocumentType.PA]: 7,
-};
 
 @Injectable()
 export class JarvisSupportDocumentSendService {
@@ -474,7 +469,7 @@ export class JarvisSupportDocumentSendService {
               regimeId,
               terceroVatRegime,
               typeDocumentIdentificationId:
-                DOCUMENT_TYPE_IDENTIFICATION_FALLBACK[documentType] ?? 6,
+                await terceroDocumentIdentificationId(tercero, companyId, this.nextPymeMasterCatalogService, this.jarvisTercerosRepository),
             })}`,
           );
 
@@ -516,7 +511,7 @@ export class JarvisSupportDocumentSendService {
               email:
                 tercero.email || credentials.email || 'sin-email@example.com',
               type_document_identification_id:
-                DOCUMENT_TYPE_IDENTIFICATION_FALLBACK[documentType] ?? 6,
+                await terceroDocumentIdentificationId(tercero, companyId, this.nextPymeMasterCatalogService, this.jarvisTercerosRepository),
               type_organization_id: organizationTypeId,
               municipality_id: municipalityId,
               type_liability_id: liabilityId,

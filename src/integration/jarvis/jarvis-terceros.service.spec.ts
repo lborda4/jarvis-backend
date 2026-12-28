@@ -99,6 +99,11 @@ function buildService(overrides: {
       overrides.resolveSiblingsForSupplier ?? jest.fn().mockResolvedValue(undefined),
   };
   const nextPymeMasterCatalogService = {
+    resolveDocumentIdentification: jest.fn(async (value: string, _company: string, id?: number) => {
+      const rows = [{ id: 6, code: '31', value: 'NIT' }, { id: 3, code: '13', value: 'CC' }, { id: 5, code: '22', value: 'CE' }, { id: 7, code: '41', value: 'PA' }, { id: 808, code: '48', value: '48' }];
+      const row=rows.find(row=>id!=null?row.id===id:row.value===value||row.code===value);
+      if(!row) throw new Error('Tipo ausente del catálogo'); return row;
+    }),
     getTypeLiabilities: jest.fn().mockResolvedValue([{ id: 117, code: 'R-99-PN', name: 'No responsable' }, { id: 7, code: 'O-13', name: 'Gran contribuyente' }]),
     getMunicipalities: jest.fn().mockResolvedValue([]),
     getTypeRegimes: jest.fn().mockResolvedValue([{ id: 1, code: '48', name: 'Responsable de IVA' }, { id: 2, code: '49', name: 'No responsable de IVA' }]),
@@ -613,4 +618,31 @@ describe('JarvisTercerosService edit and delete', () => {
     const { service } = buildService({});
     await expect(service.remove('foreign', 'company-1')).rejects.toBeInstanceOf(NotFoundException);
   });
+});
+
+it('creates an additional catalog identification type without substituting NIT',async()=>{
+  const {service,nextPymeMasterCatalogService,jarvisTercerosRepository}=buildService({save:jest.fn(async entity=>({...entity,id:'new',createdAt:new Date(),updatedAt:new Date()}))});
+  const resolve=jest.fn().mockResolvedValue(808);Object.assign(nextPymeMasterCatalogService,{resolveDocumentIdentificationId:resolve});
+  const result=await service.create({document_type:'48',document_number:'12345678',name:'Persona'},'company-1');
+  expect(nextPymeMasterCatalogService.resolveDocumentIdentification).toHaveBeenCalledWith('48','company-1',undefined);
+  expect(jarvisTercerosRepository.save).toHaveBeenCalledWith(expect.objectContaining({documentType:'48'}));
+  expect(result.tercero.document_type).toBe('48');
+});
+it('does not save an additional type rejected by the provider catalog',async()=>{
+  const {service,nextPymeMasterCatalogService,jarvisTercerosRepository}=buildService({});
+  Object.assign(nextPymeMasterCatalogService,{resolveDocumentIdentificationId:jest.fn().mockRejectedValue(new Error('Tipo ausente del catálogo'))});
+  await expect(service.create({document_type:'999',document_number:'12345678',name:'Persona'},'company-1')).rejects.toThrow('catálogo');
+  expect(jarvisTercerosRepository.save).not.toHaveBeenCalled();
+});
+
+it('stores and returns the selected NextPyme ID as the authoritative identity',async()=>{
+  const {service,jarvisTercerosRepository}=buildService({save:jest.fn(async entity=>({...entity,id:'new',createdAt:new Date(),updatedAt:new Date()}))});
+  const result=await service.create({document_type:'NIT',type_document_identification_id:808,document_number:'12345678',name:'Persona'},'company-1');
+  expect(jarvisTercerosRepository.save).toHaveBeenCalledWith(expect.objectContaining({documentType:'48',typeDocumentIdentificationId:808}));
+  expect(result.tercero).toMatchObject({document_type:'48',type_document_identification_id:808});
+});
+it('passes the numeric identification ID to the RUT lookup',async()=>{
+  const {service,nextPymeRutService}=buildService({findCompanyById:jest.fn().mockResolvedValue({nextPymeToken: String(1234)})});
+  await service.lookupNit('company-1','NIT','12345678',808);
+  expect(nextPymeRutService.lookupDocument).toHaveBeenCalledWith('48','12345678',expect.any(String),808);
 });

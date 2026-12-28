@@ -4,6 +4,8 @@ import { JarvisEntityType } from '../enums/jarvis-entity-type.enum';
 import { JarvisTaxRegime } from '../enums/jarvis-tax-regime.enum';
 
 export class CreateJarvisTerceroRequestDto {
+  @ApiPropertyOptional({ description: 'ID real de type_document_identifications en NextPyme', minimum: 1 })
+  type_document_identification_id?: number;
   @ApiPropertyOptional({ default: 0, minimum: 0, maximum: 2147483647, description: 'Sucursal numérica del tercero.' })
   branch_code?: number;
   @ApiPropertyOptional({
@@ -13,10 +15,10 @@ export class CreateJarvisTerceroRequestDto {
   })
   copy_emails?: string[];
   @ApiProperty({
-    enum: JarvisDocumentType,
+    type: String, description: 'Código de type_document_identifications de NextPyme o alias histórico NIT/CC/CE/PA',
     example: JarvisDocumentType.NIT,
   })
-  document_type: JarvisDocumentType;
+  document_type: string;
 
   @ApiProperty({ example: '900123456' })
   document_number: string;
@@ -68,6 +70,8 @@ export class CreateJarvisTerceroRequestDto {
 }
 
 export class JarvisTerceroDto {
+  @ApiPropertyOptional({ nullable: true })
+  type_document_identification_id?: number | null;
   @ApiProperty({ default: 0, minimum: 0 })
   branch_code: number;
   @ApiProperty({ type: [String] })
@@ -75,7 +79,7 @@ export class JarvisTerceroDto {
   @ApiProperty()
   id: string;
 
-  @ApiProperty({ enum: JarvisDocumentType })
+  @ApiProperty({ type: String })
   document_type: string;
 
   @ApiProperty()
@@ -141,11 +145,13 @@ export class CreateJarvisTerceroResponseDto {
 }
 
 export class LookupJarvisTerceroNitRequestDto {
+  @ApiPropertyOptional({ minimum: 1 })
+  type_document_identification_id?: number;
   @ApiProperty({
-    enum: JarvisDocumentType,
+    type: String, description: 'Código de type_document_identifications de NextPyme o alias histórico NIT/CC/CE/PA',
     example: JarvisDocumentType.NIT,
   })
-  document_type: JarvisDocumentType;
+  document_type: string;
 
   @ApiProperty({ example: '900123456' })
   identification_number: string;
@@ -158,7 +164,7 @@ export class PendingJarvisSupplierDto {
   })
   document_id: string;
 
-  @ApiProperty({ enum: JarvisDocumentType })
+  @ApiProperty({ type: String })
   document_type: string;
 
   @ApiProperty({ example: '900123456' })
@@ -184,10 +190,10 @@ export class CreateJarvisTercerosBulkItemDto {
   document_id: string;
 
   @ApiProperty({
-    enum: JarvisDocumentType,
+    type: String, description: 'Código de type_document_identifications de NextPyme o alias histórico NIT/CC/CE/PA',
     example: JarvisDocumentType.NIT,
   })
-  document_type: JarvisDocumentType;
+  document_type: string;
 
   @ApiProperty({ example: '900123456' })
   document_number: string;

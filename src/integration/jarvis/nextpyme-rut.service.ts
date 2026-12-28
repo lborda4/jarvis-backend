@@ -46,13 +46,15 @@ export class NextPymeRutService {
   ) { installSharedDemoTransport(httpService, demoTransport); }
 
   async lookupDocument(
-    documentType: JarvisDocumentType,
+    documentType: string,
     documentNumber: string,
     tokenOverride?: string,
+    selectedIdentificationId?: number,
   ): Promise<LookupJarvisTerceroNitResponseDto> {
     const token = this.requireToken(tokenOverride);
     const baseUrl = this.getBaseUrl();
-    const typeDocumentIdentificationId = await this.resolveDocumentTypeId(
+    if (selectedIdentificationId != null && (!Number.isSafeInteger(selectedIdentificationId) || selectedIdentificationId < 1)) throw new ServiceUnavailableException('Identificador de documento inválido.');
+    const typeDocumentIdentificationId = selectedIdentificationId ?? await this.resolveDocumentTypeId(
       documentType,
       token,
       baseUrl,
@@ -97,7 +99,7 @@ export class NextPymeRutService {
   }
 
   private async resolveDocumentTypeId(
-    documentType: JarvisDocumentType,
+    documentType: string,
     token: string,
     baseUrl: string,
   ): Promise<number> {
@@ -108,7 +110,9 @@ export class NextPymeRutService {
       return matched.id;
     }
 
-    return FALLBACK_DOCUMENT_TYPE_IDS[documentType];
+    const fallback = FALLBACK_DOCUMENT_TYPE_IDS[documentType as JarvisDocumentType];
+    if (!fallback) throw new BadGatewayException('El tipo de documento no está disponible en el catálogo de NextPyme.');
+    return fallback;
   }
 
   private async getDocumentTypes(
@@ -214,9 +218,11 @@ export class NextPymeRutService {
 
   private matchDocumentType(
     catalog: NextPymeDocumentType[],
-    documentType: JarvisDocumentType,
+    documentType: string,
   ): NextPymeDocumentType | null {
-    const matchers: Record<JarvisDocumentType, RegExp[]> = {
+    const byCode = catalog.find(row => String(row.code ?? '').trim().toUpperCase() === documentType || 'NEXT:'+row.id === documentType);
+    if (byCode) return byCode;
+    const matchers: Record<string, RegExp[]> = {
       [JarvisDocumentType.NIT]: [/\bnit\b/i],
       [JarvisDocumentType.CC]: [
         /cedula\s*de\s*ciudadania/i,
@@ -233,7 +239,7 @@ export class NextPymeRutService {
 
     for (const item of catalog) {
       const haystack = `${item.name} ${item.code ?? ''}`;
-      if (matchers[documentType].some((matcher) => matcher.test(haystack))) {
+      if (matchers[documentType]?.some((matcher) => matcher.test(haystack))) {
         return item;
       }
     }

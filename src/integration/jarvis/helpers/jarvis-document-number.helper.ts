@@ -11,31 +11,9 @@ export function normalizeJarvisDocumentNumber(value?: string | null): string {
     .toUpperCase();
 }
 
-/**
- * Clasifica el tipo de documento de un proveedor a partir del
- * `documentType` almacenado en el payload del documento electrónico
- * (buscando "CC"/"CEDULA", "CE"/"EXTRANJ", "PA"/"PASAPORTE"; NIT por
- * defecto). Distinto de `normalizeSupportDocumentType`
- * (invoices/helpers/support-document-type.helper.ts), que además acepta
- * códigos DIAN numéricos y se usa para el tipo de documento digitado a mano
- * en el Excel de Documento Soporte.
- */
+/** Preserve catalog codes rather than silently treating unknown types as NIT. */
 export function normalizeJarvisDocumentType(value?: string | null): string {
-  const normalized = String(value ?? '')
-    .trim()
-    .toUpperCase();
-
-  if (normalized.includes('CC') || normalized.includes('CEDULA')) {
-    return JarvisDocumentType.CC;
-  }
-
-  if (normalized.includes('CE') || normalized.includes('EXTRANJ')) {
-    return JarvisDocumentType.CE;
-  }
-
-  if (normalized.includes('PA') || normalized.includes('PASAPORTE')) {
-    return JarvisDocumentType.PA;
-  }
-
-  return JarvisDocumentType.NIT;
+  const type = String(value ?? '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const aliases: Record<string,string> = { '31':'NIT','13':'CC','22':'CE','41':'PA',RUT:'NIT',CEDULA:'CC','CEDULA DE CIUDADANIA':'CC','CEDULA DE EXTRANJERIA':'CE',EXTRANJERIA:'CE',PASAPORTE:'PA',PP:'PA' };
+  return aliases[type] ?? (type || JarvisDocumentType.NIT);
 }

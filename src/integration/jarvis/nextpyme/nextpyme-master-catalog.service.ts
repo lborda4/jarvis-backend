@@ -1,3 +1,4 @@
+import { documentIdentificationValue } from '../helpers/jarvis-document-identifications';
 import { payrollContractOptions } from '../helpers/payroll-contract-types.helper';
 import { CompaniesRepository } from '../../../company/repositories/companies.repository';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
@@ -56,6 +57,28 @@ export class NextPymeMasterCatalogService {
 
   getSupportDocumentTypeId(): number {
     return SUPPORT_DOCUMENT_TYPE_ID;
+  }
+
+  async getDocumentIdentifications(companyId?: string) {
+    const rows = await this.getTable('type_document_identifications', await this.requireCompanyToken(companyId));
+    const valid = rows.filter(row => Number.isSafeInteger(row.id) && row.id > 0);
+    if (!valid.length) throw new ServiceUnavailableException('No se pudieron cargar los tipos de documento de NextPyme. Intenta nuevamente.');
+    return valid;
+  }
+  async resolveDocumentIdentification(value: string | undefined, companyId: string, selectedId?: number | null) {
+    const rows = await this.getDocumentIdentifications(companyId);
+    if (selectedId != null && (!Number.isSafeInteger(selectedId) || selectedId < 1)) throw new ServiceUnavailableException('Selecciona un identificador válido de NextPyme.');
+    const type = String(value ?? 'NIT').trim().toUpperCase();
+    const matches = rows.filter(row => selectedId != null ? row.id === selectedId : documentIdentificationValue(row) === type || String(row.code ?? '').trim().toUpperCase() === type);
+    if (matches.length !== 1) throw new ServiceUnavailableException('El identificador de documento no está disponible en el catálogo de NextPyme.');
+    return { ...matches[0], value: documentIdentificationValue(matches[0]) };
+  }
+  async resolveDocumentIdentificationId(value: string, companyId?: string): Promise<number> {
+    const rows = await this.getDocumentIdentifications(companyId);
+    const type = String(value ?? '').trim().toUpperCase();
+    const matches = rows.filter(row => documentIdentificationValue(row) === type || String(row.code ?? '').trim().toUpperCase() === type);
+    if (matches.length !== 1) throw new ServiceUnavailableException('El tipo de documento del tercero no corresponde a un tipo disponible en NextPyme. Actualiza el tercero.');
+    return matches[0].id;
   }
 
   async getPayrollWorkerCatalogs(companyId: string) {

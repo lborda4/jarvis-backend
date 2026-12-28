@@ -35,11 +35,13 @@ describe('normalizeJarvisDocumentType', () => {
     );
   });
 
-  it('defaults to NIT for anything else', () => {
+  it('defaults only missing types and preserves catalog codes', () => {
     expect(normalizeJarvisDocumentType('NIT')).toBe(JarvisDocumentType.NIT);
     expect(normalizeJarvisDocumentType(undefined)).toBe(
       JarvisDocumentType.NIT,
     );
-    expect(normalizeJarvisDocumentType('xyz')).toBe(JarvisDocumentType.NIT);
+    expect(normalizeJarvisDocumentType('xyz')).toBe('XYZ');
+    expect(normalizeJarvisDocumentType('11')).toBe('11');
+    expect(normalizeJarvisDocumentType('22')).toBe('CE');
   });
 });

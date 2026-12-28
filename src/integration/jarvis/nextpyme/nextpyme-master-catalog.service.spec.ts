@@ -118,6 +118,24 @@ describe('NextPyme company catalogs', () => {
     await service.getNoteDiscrepancyResponses(kind, 'notes-company');
     expect(client.fetchMasterTable).toHaveBeenCalledWith(table, 'token-notes-company');
   });
+  it('loads all identification types by company and resolves code to actual provider ID', async () => {
+    const {service,client}=setup();
+    client.fetchMasterTable.mockResolvedValue([{id:606,code:'31',name:'NIT'},{id:303,code:'13',name:'CC'},{id:808,code:'48',name:'PPT'}]);
+    expect((await service.getDocumentIdentifications('a')).length).toBe(3);
+    expect(client.fetchMasterTable).toHaveBeenCalledWith('type_document_identifications','token-a');
+    expect(await service.resolveDocumentIdentificationId('NIT','a')).toBe(606);
+    expect(await service.resolveDocumentIdentificationId('31','a')).toBe(606);
+    expect(await service.resolveDocumentIdentificationId('48','a')).toBe(808);
+    await expect(service.resolveDocumentIdentificationId('808','a')).rejects.toThrow('tipo de documento');
+    await service.getDocumentIdentifications('b');
+    expect(client.fetchMasterTable).toHaveBeenCalledWith('type_document_identifications','token-b');
+  });
+  it('validates the selected ID and derives its display code without using the submitted text as identity',async()=>{
+    const {service,client}=setup();client.fetchMasterTable.mockResolvedValue([{id:606,code:'31',name:'NIT'},{id:808,code:'48',name:'PPT'}]);
+    expect(await service.resolveDocumentIdentification('NIT','a',808)).toMatchObject({id:808,value:'48'});
+    await expect(service.resolveDocumentIdentification('NIT','a',31)).rejects.toThrow('identificador');
+    await expect(service.resolveDocumentIdentification('NIT','a',0)).rejects.toThrow('identificador');
+  });
   function setup() {
     const companies = {
       findById: jest.fn(async (id: string) => ({

@@ -26,6 +26,11 @@ function setup() {
     }),
   };
   const catalogs = {
+    resolveDocumentIdentification: jest.fn(async (value: string, _company: string, id?: number) => {
+      const rows = [{ id: 6, code: '31', value: 'NIT' }, { id: 3, code: '13', value: 'CC' }, { id: 5, code: '22', value: 'CE' }, { id: 7, code: '41', value: 'PA' }, { id: 808, code: '48', value: '48' }];
+      const row=rows.find(row=>id!=null?row.id===id:row.value===value||row.code===value);
+      if(!row) throw new Error('Tipo ausente del catálogo'); return row;
+    }),
     getPaymentMethods: jest.fn().mockResolvedValue(master),
     getTypeRegimes: jest.fn().mockResolvedValue([{ id: 2, code: '49', name: 'No responsable' }]),
     getTypeLiabilities: jest.fn().mockResolvedValue([{ id: 117, code: 'R-99-PN', name: 'No responsable' }]),

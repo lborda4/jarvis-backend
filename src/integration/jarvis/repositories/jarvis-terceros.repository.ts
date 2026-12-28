@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, Repository } from 'typeorm';
+import { ILike, IsNull, Repository } from 'typeorm';
 import { JarvisTercero } from '../entities/jarvis-tercero.entity';
 
 @Injectable()
@@ -57,7 +57,7 @@ export class JarvisTercerosRepository {
       | 'address'
       | 'municipalityId'
       | 'typeRegimeId'
-    > & { copyEmails?: string[]; paymentMethodId?: number | null; branchCode?: number },
+    > & { typeDocumentIdentificationId?: number | null; copyEmails?: string[]; paymentMethodId?: number | null; branchCode?: number },
   ): JarvisTercero {
     return this.repository.create(data);
   }
@@ -70,6 +70,10 @@ export class JarvisTercerosRepository {
     return this.repository.delete({ id, companyId });
   }
 
+  async cacheDocumentIdentificationId(tercero: Pick<JarvisTercero, 'id' | 'companyId' | 'documentType' | 'documentNumber'>, id: number): Promise<void> {
+    await this.repository.update({ id: tercero.id, companyId: tercero.companyId, documentType: tercero.documentType,
+      documentNumber: tercero.documentNumber, typeDocumentIdentificationId: IsNull() }, { typeDocumentIdentificationId: id });
+  }
   save(tercero: JarvisTercero): Promise<JarvisTercero> {
     return this.repository.save(tercero);
   }

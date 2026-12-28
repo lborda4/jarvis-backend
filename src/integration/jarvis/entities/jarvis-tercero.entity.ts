@@ -37,6 +37,9 @@ export class JarvisTercero {
   @Column({ name: 'document_type', type: 'varchar', length: 16 })
   documentType: string;
 
+  @Column({ name: 'type_document_identification_id', type: 'int', nullable: true })
+  typeDocumentIdentificationId: number | null;
+
   @Column({ name: 'document_number', type: 'varchar', length: 32 })
   documentNumber: string;
 

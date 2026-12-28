@@ -78,6 +78,9 @@ export class JarvisTercerosService {
 
   /** Catálogo real de NextPyme (tabla maestra type_liabilities) para el
    * desplegable "Tipo de responsabilidad" al crear un tercero. */
+  async listDocumentIdentifications(companyId?: string) {
+    return { items: await this.nextPymeMasterCatalogService.getDocumentIdentifications(companyId) };
+  }
   async listTypeLiabilities(companyId?: string): Promise<ListJarvisTypeLiabilitiesResponseDto> {
     const rows = await this.nextPymeMasterCatalogService.getTypeLiabilities(companyId);
 
@@ -189,12 +192,10 @@ export class JarvisTercerosService {
     if (terceroId !== undefined && !target) throw new NotFoundException('El tercero no existe para esta empresa.');
     const branchCode = jarvisBranchCode(request.branch_code, target?.branchCode ?? 0);
 
-    const documentType = normalizeSupportDocumentType(request.document_type);
-    if (!VALID_DOCUMENT_TYPES.has(documentType)) {
-      throw new BadRequestException(
-        'El tipo de documento debe ser NIT, CC, CE o PA.',
-      );
-    }
+    const identification = await this.nextPymeMasterCatalogService.resolveDocumentIdentification(
+      request.document_type, trimmedCompanyId, request.type_document_identification_id ??
+        (target?.documentType === normalizeSupportDocumentType(request.document_type) ? target.typeDocumentIdentificationId : undefined));
+    const documentType = identification.value;
 
     const documentNumber = normalizeJarvisDocumentNumber(
       request.document_number,
@@ -247,6 +248,7 @@ export class JarvisTercerosService {
     }
     const data = {
         paymentMethodId,
+        typeDocumentIdentificationId: identification.id,
         companyId: trimmedCompanyId,
         integrationId: integration.id,
         documentType,
@@ -373,9 +375,7 @@ export class JarvisTercerosService {
       const documentType = normalizeSupportDocumentType(
         supplier.document_type,
       );
-      if (!VALID_DOCUMENT_TYPES.has(documentType)) {
-        continue;
-      }
+      const identification = await this.nextPymeMasterCatalogService.resolveDocumentIdentification(documentType, trimmedCompanyId);
 
       const documentNumber = normalizeJarvisDocumentNumber(
         supplier.document_number,
@@ -393,10 +393,14 @@ export class JarvisTercerosService {
         );
 
       if (existing) {
-        if (documentType === JarvisDocumentType.NIT && !existing.checkDigit?.trim()) {
-          existing.checkDigit = await this.resolveCheckDigit(trimmedCompanyId, documentType, documentNumber);
-          await this.jarvisTercerosRepository.save(existing);
+        let changed = false;
+        if (existing.typeDocumentIdentificationId == null) {
+          existing.typeDocumentIdentificationId = identification.id; changed = true;
         }
+        if (documentType === JarvisDocumentType.NIT && !existing.checkDigit?.trim()) {
+          existing.checkDigit = await this.resolveCheckDigit(trimmedCompanyId, documentType, documentNumber); changed = true;
+        }
+        if (changed) await this.jarvisTercerosRepository.save(existing);
         skipped += 1;
         if (supplier.document_id?.trim()) {
           documentIdsToResume.push(supplier.document_id.trim());
@@ -408,6 +412,7 @@ export class JarvisTercerosService {
         this.jarvisTercerosRepository.create({
           companyId: trimmedCompanyId,
           integrationId: integration.id,
+          typeDocumentIdentificationId: identification.id,
           documentType,
           documentNumber,
           checkDigit: await this.resolveCheckDigit(trimmedCompanyId, documentType, documentNumber),
@@ -441,17 +446,15 @@ export class JarvisTercerosService {
 
   async lookupNit(
     companyId: string,
-    documentType?: JarvisDocumentType,
+    documentType?: string,
     identificationNumber?: string,
+    documentIdentificationId?: number,
   ): Promise<LookupJarvisTerceroNitResponseDto> {
     const trimmedCompanyId = this.requireCompanyId(companyId);
 
-    const resolvedDocumentType = documentType ?? JarvisDocumentType.NIT;
-    if (!VALID_DOCUMENT_TYPES.has(resolvedDocumentType)) {
-      throw new BadRequestException(
-        'El tipo de documento debe ser NIT, CC, CE o PA.',
-      );
-    }
+    let resolvedDocumentType = documentType ?? JarvisDocumentType.NIT;
+    if (documentIdentificationId != null) resolvedDocumentType = (await this.nextPymeMasterCatalogService.resolveDocumentIdentification(documentType, trimmedCompanyId, documentIdentificationId)).value;
+    if (documentIdentificationId == null && !VALID_DOCUMENT_TYPES.has(resolvedDocumentType)) await this.nextPymeMasterCatalogService.resolveDocumentIdentificationId(resolvedDocumentType, trimmedCompanyId);
 
     const documentNumber = (identificationNumber ?? '')
       .split('-')[0]
@@ -466,6 +469,7 @@ export class JarvisTercerosService {
       trimmedCompanyId,
     );
 
+    if (documentIdentificationId != null) return this.nextPymeRutService.lookupDocument(resolvedDocumentType, documentNumber, companyToken, documentIdentificationId);
     return this.nextPymeRutService.lookupDocument(
       resolvedDocumentType,
       documentNumber,
@@ -586,6 +590,7 @@ export class JarvisTercerosService {
     return {
       id: tercero.id,
       document_type: tercero.documentType,
+      type_document_identification_id: tercero.typeDocumentIdentificationId ?? null,
       document_number: tercero.documentNumber,
       check_digit: tercero.checkDigit,
       name: tercero.name,

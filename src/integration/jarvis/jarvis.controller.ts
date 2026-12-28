@@ -265,6 +265,10 @@ export class JarvisController {
     return this.jarvisTercerosService.listPaymentMethods(getAuthenticatedCompanyId(user));
   }
 
+  @Get('terceros/document-identifications')
+  listTerceroDocumentIdentifications(@CurrentUser() user: AuthenticatedUser) {
+    return this.jarvisTercerosService.listDocumentIdentifications(getAuthenticatedCompanyId(user));
+  }
   @Get('terceros/type-liabilities')
   @ApiOperation({
     summary: 'Listar tipos de responsabilidad (NextPyme)',
@@ -309,6 +313,7 @@ export class JarvisController {
       getAuthenticatedCompanyId(user),
       request.document_type,
       request.identification_number,
+      request.type_document_identification_id,
     );
   }
 
