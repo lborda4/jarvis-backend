@@ -1,3 +1,4 @@
+import { MEKANO_FIXED_FIELDS as fixed } from './mekano-fixed-fields';
 import { BadRequestException } from '@nestjs/common';
 import { DEFAULT_MEKANO_SETTINGS, type MekanoSettings } from './mekano.types';
 
@@ -91,10 +92,10 @@ export function validateMekanoSettings(input: unknown): MekanoSettings {
     configured: true,
     prefix: mekanoCode(v.prefix, 'Prefijo', 5, true),
     warehouse: mekanoCode(v.warehouse, 'Bodega', 5),
-    costCenter: mekanoCode(v.costCenter, 'Centro', 5),
+    costCenter: fixed.costCenter,
     bankCode: mekanoCode(v.bankCode, 'Banco', 15),
-    seller: mekanoCode(v.seller, 'Vendedor', 15),
-    userCode: mekanoCode(v.userCode, 'Usuario', 10),
+    seller: fixed.seller,
+    userCode: fixed.userCode,
     scenario: mekanoCode(v.scenario, 'Escenario', 10),
     blocked: mekanoBoolean(v.blocked, 'Bloqueado'),
     valuesIncludeTax: mekanoBoolean(

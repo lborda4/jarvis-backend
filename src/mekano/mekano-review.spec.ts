@@ -179,18 +179,18 @@ describe('Plantilla Mekano: clasificación y valores', () => {
     expect(result.documentType).toBe('FVEC');
     expect(result.rows[0]).toMatchObject({
       reference: 'VENTA19',
-      quantityIn: 0,
-      quantityOut: 1,
+      quantityIn: 1,
+      quantityOut: 0,
     });
   });
-  it('una nota crédito recibida invierte el movimiento y requiere un tipo configurado', () => {
+  it('una nota crédito recibida conserva cantidades fijas y requiere un tipo configurado', () => {
     const src = fixture();
     src.detail.documentKind = 'CREDIT_NOTE';
     const cfg = settings();
     cfg.documentTypes.purchaseCredit = 'NCC';
     const result = reviewMekanoDocument(src, own, cfg, rules(), accounts());
     expect(result.issues).toEqual([]);
-    expect(result.rows[0]).toMatchObject({ quantityIn: 0, quantityOut: 1 });
+    expect(result.rows[0]).toMatchObject({ quantityIn: 1, quantityOut: 0 });
   });
   it('un documento soporte emitido representa una entrada y no una venta', () => {
     const src = fixture();
@@ -331,4 +331,13 @@ describe('Plantilla Mekano: clasificación y valores', () => {
     ).toThrow('usa letras');
     expect(() => validateMekanoSettings(settings())).not.toThrow();
   });
+});
+
+it.each([null, '2026-12-25', '2028-01-01', 'invalid'])('uses invoice date plus 30 days regardless of the original due date: %s', dueDate => {
+  const src=fixture();src.detail.dueDate=dueDate;
+  const result=reviewMekanoDocument(src,own,settings(),rules(),accounts());
+  expect(result.dueDate).toBe('2027-01-24');expect(result.issueDate).toBe('2026-12-25');expect(result.issues).toEqual([]);
+});
+it('forces the confirmed fixed settings even if older values were submitted',()=>{
+  expect(validateMekanoSettings({...settings(),seller:'OLD',costCenter:'C9',userCode:'OLD'})).toMatchObject({seller:'NA',costCenter:'C1',userCode:'SUPERVISOR'});
 });

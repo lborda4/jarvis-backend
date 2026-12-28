@@ -1,3 +1,4 @@
+import { MEKANO_FIXED_FIELDS as fixed, mekanoDueDate, mekanoPartyNit } from './mekano-fixed-fields';
 import { Workbook } from 'exceljs';
 import type {
   MekanoNumber,
@@ -36,12 +37,7 @@ const HEADERS = [
   'BLOQUEADO',
   'NOMBRE CENTRO DE COSTOS',
   'NOMBRE BODEGA',
-  'SQL COMPROBANTES',
-  'SQL MOVIMIENTO',
-  'SQL CENTROS',
-  'SQL BODEGAS',
 ];
-const sqlString = (v: string | number) => `'${String(v).replace(/'/g, "''")}'`;
 const dateParts = (s: string) => {
   const [year, month, day] = s.split('-').map(Number);
   return [day, month, year];
@@ -68,7 +64,7 @@ export async function buildMekanoWorkbook(
   sheet.getCell('C3').value =
     'Los descuentos y recargos generales se distribuyen en el valor; no volver a aplicarlos.';
   sheet.getCell('C4').value =
-    'Verifica la carga con tu contador. Las columnas SQL contienen texto y no se ejecutan desde Jarvis.';
+    'Vencimiento a 30 días de la fecha de la factura. Verifica la carga con tu contador.';
   sheet.getCell('C5').value =
     'Una reexportación conserva el número interno. No vuelvas a cargar movimientos ya importados en Mekano.';
   sheet.getRow(7).values = HEADERS;
@@ -104,70 +100,33 @@ export async function buildMekanoWorkbook(
         number.number,
         null,
         ...dateParts(doc.issueDate!),
-        ...dateParts(doc.dueDate!),
+        ...dateParts(mekanoDueDate(doc.issueDate)!),
         0,
         0,
         settings.bankCode,
-        doc.partyNit,
-        settings.seller,
+        mekanoPartyNit(doc.partyNit),
+        fixed.seller,
         settings.warehouse,
-        settings.costCenter,
+        fixed.costCenter,
         item.reference,
-        item.quantityIn,
-        item.quantityOut,
+        fixed.quantityIn,
+        fixed.quantityOut,
         0,
         item.value,
         0,
         0,
         note,
-        settings.userCode,
+        fixed.userCode,
         settings.scenario,
         settings.blocked ? 'S' : 'N',
-        settings.costCenter,
+        fixed.costCenter,
         settings.warehouse,
       ];
-      const s = sqlString;
-      const headerSql = `UPDATE OR INSERT INTO COMPROBANTES (TIPO,PREFIJO,NUMERO,FECHA,VENCE,PORCENTAJE_CONDICIONADO,CONDICIONADO,CODLISTA,CODBANCO,CODTERCERO,CODVENDEDOR,NOTA,CODUSUARIO,CODESCENARIO,BLOQUEADO) VALUES (${[
-        s(number.document_type),
-        s(number.prefix),
-        s(number.number),
-        s(doc.issueDate!),
-        s(doc.dueDate!),
-        0,
-        0,
-        s('NA'),
-        s(settings.bankCode),
-        s(doc.partyNit),
-        s(settings.seller),
-        s(note),
-        s(settings.userCode),
-        s(settings.scenario),
-        s(settings.blocked ? 'S' : 'N'),
-      ].join(',')});`;
-      const lineSql = `UPDATE OR INSERT INTO TR_INVENTARIO (TIPO,PREFIJO,NUMERO,RENGLON,CODBODEGA,CODCENTRO,CODREFERENCIA,ENTRADA,SALIDA,BRUTO,UNITARIO,PORCENTAJE_DESCUENTO,DESCUENTO,NOTA,CODUSUARIO) VALUES (${[
-        s(number.document_type),
-        s(number.prefix),
-        s(number.number),
-        '(SELECT GEN_ID(Gen_COMOVI,1) FROM Rdb$Database)',
-        s(settings.warehouse),
-        s(settings.costCenter),
-        s(item.reference),
-        item.quantityIn,
-        item.quantityOut,
-        0,
-        item.value,
-        0,
-        0,
-        s(note),
-        s(settings.userCode),
-      ].join(',')});`;
-      // Existing catalogues are maintained in Mekano; never generate changes to centres or warehouses.
-      values.push(headerSql, lineSql, '', '');
       sheet.addRow(values);
       audit.addRow([
         doc.invoiceNumber,
         doc.cufe,
-        doc.partyNit,
+        mekanoPartyNit(doc.partyNit),
         number.document_type,
         number.prefix,
         number.number,
@@ -199,10 +158,6 @@ export async function buildMekanoWorkbook(
     });
   }
   sheet.getRow(7).height = 45;
-  for (let i = 31; i <= 34; i++) {
-    sheet.getColumn(i).width = 24;
-    sheet.getColumn(i).hidden = true;
-  }
   for (let i = 11; i <= sheet.rowCount; i++) {
     for (const c of [3, 5, 6, 7, 8, 9, 10, 19, 20, 21, 22, 23, 24])
       sheet.getCell(i, c).numFmt = c === 22 ? '#,##0.00' : '0.########';

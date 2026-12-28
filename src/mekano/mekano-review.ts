@@ -1,3 +1,4 @@
+import { MEKANO_FIXED_FIELDS as fixed, mekanoDueDate } from './mekano-fixed-fields';
 import type {
   PurchaseInvoiceDownloadItemDto,
   PurchaseInvoiceDownloadTaxDto,
@@ -126,8 +127,6 @@ export function reviewMekanoDocument(
     issues.push(`Configura el tipo de Mekano para ${operation}.`);
   if (!validMekanoDate(d.issueDate))
     issues.push('El documento no tiene una fecha de emisión válida.');
-  if (d.dueDate && !validMekanoDate(d.dueDate))
-    issues.push('La fecha de vencimiento no es válida.');
   if (d.currency !== 'COP')
     issues.push(
       'Convierte y revisa este documento en moneda extranjera antes de exportarlo.',
@@ -205,13 +204,6 @@ export function reviewMekanoDocument(
       'Hay impuestos sin código o tarifa; completa la información antes de exportar.',
     );
   const groups = new Map<string, MekanoRow>();
-  const reverse = kind === 'CREDIT_NOTE';
-  const inbound =
-    kind === 'SUPPORT_DOCUMENT'
-      ? true
-      : direction === 'RECEIVED'
-        ? !reverse
-        : reverse;
   for (const item of lines) {
     if (
       !finite(item.quantity) ||
@@ -241,8 +233,8 @@ export function reviewMekanoDocument(
       documentId: source.id,
       reference,
       taxSignature: signature,
-      quantityIn: inbound ? 1 : 0,
-      quantityOut: inbound ? 0 : 1,
+      quantityIn: fixed.quantityIn,
+      quantityOut: fixed.quantityOut,
       base: 0,
       tax: 0,
       value: 0,
@@ -282,7 +274,7 @@ export function reviewMekanoDocument(
     invoiceNumber: d.invoiceNumber,
     cufe: d.cufe,
     issueDate: d.issueDate,
-    dueDate: d.dueDate ?? d.issueDate,
+    dueDate: mekanoDueDate(d.issueDate),
     total: d.total,
     partyNit,
     partyName: party?.name ?? '',

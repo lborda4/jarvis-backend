@@ -1,3 +1,4 @@
+import { MEKANO_FIXED_FIELDS as fixed } from './mekano-fixed-fields';
 import {
   BadRequestException,
   ForbiddenException,
@@ -136,9 +137,10 @@ export class MekanoService {
         [companyId],
       );
     return {
-      settings:
-        (saved?.settings as MekanoSettings) ??
-        structuredClone(DEFAULT_MEKANO_SETTINGS),
+      settings: {
+        ...((saved?.settings as MekanoSettings) ?? structuredClone(DEFAULT_MEKANO_SETTINGS)),
+        seller: fixed.seller, costCenter: fixed.costCenter, userCode: fixed.userCode,
+      },
       nextNumber: Number(saved?.next_number ?? 1),
       accounts,
       rules,
