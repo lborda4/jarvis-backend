@@ -2,12 +2,7 @@ import { buildPayrollPayload, cents, money, totals, type PayrollInput, type Payr
 import { payrollPredecessor } from './payroll-adjustment';
 
 export function payrollReplacementTotals(lines: PayrollInput['lines']) {
-  const base = totals(lines);
-  const extra = lines.filter(line => line.kind === 'accrued').reduce((sum, line) => {
-    const key = line.mapping ?? line.concept;
-    return sum + (['service_bonus', 'premium'].includes(key) ? cents(line.paymentNS || '0') : key === 'severance' ? cents(line.interestPayment || '0') : 0n);
-  }, 0n);
-  return { accrued: money(cents(base.accrued) + extra), deductions: base.deductions, net: money(cents(base.accrued) + extra - cents(base.deductions)) };
+  return totals(lines);
 }
 
 /** Campos estructurados del ejemplo de payroll-adjust-note proporcionado. */
@@ -30,6 +25,7 @@ export function buildPayrollReplacementPayload(state: PayrollInput, worker: Payr
   const entries: Array<[string, Record<string, any>]> = [];
   for (const line of state.lines) {
     const key = line.mapping ?? line.concept;
+    if (!['other', 'allowance', 'travel'].includes(key) || line.kind !== 'accrued') continue;
     const payment = money(cents(line.amount));
     let entry: [string, Record<string, any>] | undefined;
     if (['vacation', 'common_vacation'].includes(key)) entry = ['common_vacation', dates(line)];

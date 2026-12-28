@@ -26,3 +26,13 @@ export function payrollLawOptionsForConcept<T extends PayrollLawDeductionOption>
     return rows.filter(row => lawDeductionGroup(row) === 'solidarity')
   return specific
 }
+
+/** Resolve provider IDs from catalog codes; never treat a code or example value as the ID. */
+export function resolvePayrollLawDeductionId(rows: PayrollLawDeductionOption[], concept: string, existing?: number): number | undefined {
+  const options = payrollLawOptionsForConcept(rows, concept).filter(row => Number.isSafeInteger(row.id) && row.id > 0)
+  if (options.some(row => row.id === existing)) return existing
+  const preferredCode = concept === 'eps' ? '4' : concept === 'pension' ? '6' : concept === 'solidarity' ? '9' : undefined
+  const preferred = preferredCode ? options.filter(row => String(row.code ?? '').trim().replace(/^0+(?=\d)/, '') === preferredCode) : []
+  if (preferred.length === 1) return preferred[0].id
+  return options.length === 1 ? options[0].id : undefined
+}

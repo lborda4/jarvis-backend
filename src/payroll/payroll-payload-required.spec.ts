@@ -18,7 +18,7 @@ const state: PayrollInput = {
     { id: 'p', concept: 'pension', kind: 'deduction', amount: '60000', quantity: '1' },
   ],
 };
-const payload = () => buildPayrollPayload(payrollDefaultLawDeductions(state), worker, 1, 'NI', undefined,
+const payload = () => buildPayrollPayload(payrollDefaultLawDeductions(state, [{ id: 4, code: '4', name: 'Salud' }, { id: 6, code: '6', name: 'Pension' }]), worker, 1, 'NI', undefined,
   { now: new Date('2026-02-05T05:05:06Z') });
 
 it('completa el contrato de referencia con los valores reales, hora de Colombia y totales', () => {
@@ -57,7 +57,7 @@ it('usa la ciudad, dirección, contrato, pago y correo corregidos sin recalcular
   const refreshed = payrollSubmissionWorker(worker, { email: 'nuevo@email.com', address: 'Nueva dirección',
     municipalityId: 439, typeContractId: 2, paymentMethodId: 30, paymentMethodType: 'transfer',
     bankName: 'Banco', accountType: 'AHORROS', accountNumber: '001234', salary: '9999999' });
-  const body = buildPayrollPayload(payrollDefaultLawDeductions(state), refreshed, 1, 'NI');
+  const body = buildPayrollPayload(payrollDefaultLawDeductions(state, [{ id: 4, code: '4', name: 'Salud' }, { id: 6, code: '6', name: 'Pension' }]), refreshed, 1, 'NI');
   expect(payrollPayloadRequiredErrors(body)).toEqual([]);
   expect(body.worker).toMatchObject({ email: 'nuevo@email.com', address: 'Nueva dirección', municipality_id: 439, type_contract_id: 2, salary: '1500000.00' });
   expect(body.payment).toMatchObject({ payment_method_id: 30, account_number: '001234' });

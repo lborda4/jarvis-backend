@@ -169,9 +169,9 @@ it('serializa las nuevas vacaciones, licencias, primas, cesantías y comisiones 
     common_vacation: [{ start_date: '2026-10-01', end_date: '2026-10-05', quantity: 5, payment: '200.00' }],
     paid_vacation: [{ quantity: 2, payment: '100.00' }],
     service_bonus: [{ quantity: 30, payment: '100.00', paymentNS: '20.00' }],
-    severance: [{ payment: '100.00', percentage: '12', interest_payment: '12.00' }],
+    severance: [{ payment: '100.00', percentage: 12, interest_payment: '12.00' }],
     paid_leave: [{ start_date: '2026-10-06', end_date: '2026-10-06', quantity: 1, payment: '50.00' }],
-    commissions: [{ commission: '25.00' }], bonuses: [{ non_salary_bonus: '75.00' }], accrued_total: '1682.00',
+    commissions: [{ commission: 25 }], bonuses: [{ non_salary_bonus: '75.00' }], accrued_total: '1682.00',
   });
   expect(body.accrued).not.toHaveProperty('vacation');
   expect(body.accrued).not.toHaveProperty('vacation_paid');

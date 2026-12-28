@@ -49,3 +49,20 @@ it('incorpora las nuevas deducciones de valor sin reactivar conceptos deshabilit
   for (const code of ['third_party_payment_deduction', 'advance', 'other_deduction', 'voluntary', 'withholding', 'cooperative', 'garnishment', 'supplementary_plan', 'education', 'refund_deduction', 'debt'])
     expect(result.concepts).toContainEqual(expect.objectContaining({ code, kind: 'deduction', active: true }));
 });
+
+it('ofrece los devengados nuevos en empresas existentes y conserva los inactivos', () => {
+  const result = withPayrollAdditionalDeductions({ concepts: [{ code: 'salary_assistance', kind: 'accrued', active: false }] });
+  expect(result.concepts.find(row => row.code === 'salary_assistance')?.active).toBe(false);
+  for (const code of ['non_salary_assistance', 'legal_strike', 'other_concepts'])
+    expect(result.concepts).toContainEqual(expect.objectContaining({ code, kind: 'accrued', active: true }));
+  const snapshot = extendPayrollNoveltyConcepts({ concepts: [] }, undefined, [{ concept: 'other_concepts', kind: 'accrued' }]);
+  expect(snapshot.concepts).toEqual([expect.objectContaining({ code: 'other_concepts', kind: 'accrued' })]);
+});
+
+it('ofrece los devengados de valor sin reactivar comisiones deshabilitadas ni crear un concepto de total', () => {
+  const result = withPayrollAdditionalDeductions({ concepts: [{ code: 'commissions', kind: 'accrued', active: false }] });
+  expect(result.concepts.find(row => row.code === 'commissions')?.active).toBe(false);
+  for (const code of ["ordinary_compensation","extraordinary_compensation","epctv_bonuses","third_party_payments","advances","endowment","sustenance_support","telecommuting","retirement_bonus","compensation","refund"])
+    expect(result.concepts).toContainEqual(expect.objectContaining({ code, kind: 'accrued', active: true }));
+  expect(result.concepts.some(row => row.code === 'accrued_total')).toBe(false);
+});

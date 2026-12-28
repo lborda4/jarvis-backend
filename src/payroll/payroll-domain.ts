@@ -36,6 +36,8 @@ export interface PayrollLine {
   concept: string;
   kind: 'accrued' | 'deduction';
   amount: string;
+  nonSalaryAmount?: string;
+  epctvPayments?: PayrollEpctvPayments;
   quantity: string;
   percentage?: string;
   startDate?: string;
@@ -51,6 +53,37 @@ export interface PayrollLine {
   description?: string;
   publicSanction?: string;
   privateSanction?: string;
+}
+export const payrollScalarAccruedFields = {
+  salary_viatics: 'salary_viatics', non_salary_viatics: 'non_salary_viatics',
+  endowment: 'endowment', sustenance_support: 'sustenance_support', telecommuting: 'telecommuting',
+  retirement_bonus: 'withdrawal_bonus', withdrawal_bonus: 'withdrawal_bonus', compensation: 'compensation', refund: 'refund',
+} as const
+export const payrollArrayAccruedFields = {
+  ordinary_compensation: ['compensations', 'ordinary_compensation'],
+  extraordinary_compensation: ['compensations', 'extraordinary_compensation'],
+  commissions: ['commissions', 'commission'], third_party_payments: ['third_party_payments', 'third_party_payment'],
+  advances: ['advances', 'advance'],
+} as const
+export const payrollEpctvFields = [
+  ['paymentS', 'Pago salarial'], ['paymentNS', 'Pago no salarial'],
+  ['salary_food_payment', 'Alimentación salarial'], ['non_salary_food_payment', 'Alimentación no salarial'],
+] as const
+export type PayrollEpctvPayments = Record<typeof payrollEpctvFields[number][0], string>
+export function payrollEpctvPayments(line?: Pick<PayrollLine, 'amount' | 'epctvPayments'>): PayrollEpctvPayments {
+  return Object.fromEntries(payrollEpctvFields.map(([key]) => [key, line?.epctvPayments?.[key] ?? ''])) as PayrollEpctvPayments
+}
+export function payrollEpctvTotal(payments: PayrollEpctvPayments): string {
+  return money(payrollEpctvFields.reduce((total, [key]) => total + cents(payments[key] || '0'), 0n))
+}
+export function payrollAdditionalAccruedErrors(line: PayrollLine): string[] {
+  if ((line.mapping ?? line.concept) !== 'epctv_bonuses') return []
+  if (!line.epctvPayments) return ['Completa el desglose de los cuatro valores de EPCTV.']
+  try {
+    const values = payrollEpctvPayments(line)
+    if (cents(payrollEpctvTotal(values)) !== cents(line.amount)) return ['El total de EPCTV debe coincidir con sus cuatro valores.']
+    return []
+  } catch { return ['Revisa los cuatro valores de la bonificación EPCTV.'] }
 }
 export function payrollStructuredDeductionKind(key: string) {
   if (key === 'loan' || key === 'orders') return 'orders'
@@ -195,10 +228,20 @@ export interface PayrollWorker {
   typeContractId?: number;
   workerCode?: string;
 }
+export const payrollPeriodAccruedFields = {
+  vacation: 'common_vacation', common_vacation: 'common_vacation',
+  vacation_paid: 'paid_vacation', paid_vacation: 'paid_vacation',
+  service_bonus: 'service_bonus', premium: 'service_bonus', severance: 'severance', severance_interest: 'severance',
+  parental_leave: 'maternity_leave', maternity_leave: 'maternity_leave', paid_leave: 'paid_leave',
+  unpaid_leave: 'non_paid_leave', non_paid_leave: 'non_paid_leave',
+} as const
 export const VERIFIED_CONCEPTS = [
   'salary',
   'salary_bonus',
   'non_salary_bonus',
+  'salary_assistance', 'non_salary_assistance', 'legal_strike', 'other_concepts',
+  ...Object.keys(payrollPeriodAccruedFields),
+  ...Object.keys(payrollScalarAccruedFields), ...Object.keys(payrollArrayAccruedFields), 'epctv_bonuses',
   'transportation_allowance',
   'eps',
   'pension',
@@ -213,13 +256,15 @@ export const VERIFIED_CONCEPTS = [
   'afc', 'cooperative', 'supplementary_plan', 'education', 'refund_deduction', 'refund', 'debt',
   'overtime_day',
   'overtime_night',
+  'night_surcharge', 'holiday_day', 'holiday_night',
+  'overtime_holiday_day', 'overtime_day_holiday', 'overtime_holiday_night',
   'disability',
 ];
 export function totals(lines: PayrollLine[]) {
   let accrued = 0n,
     deductions = 0n;
   for (const line of lines) {
-    if (line.kind === 'accrued') accrued += cents(line.amount);
+    if (line.kind === 'accrued') accrued += cents(payrollLinePayment(line));
     else if (line.kind === 'deduction') deductions += cents(line.amount);
     else throw new Error('Naturaleza del concepto inválida.');
   }
@@ -228,6 +273,67 @@ export function totals(lines: PayrollLine[]) {
     deductions: money(deductions),
     net: money(accrued - deductions),
   };
+}
+
+export function payrollPeriodAccruedField(code: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(payrollPeriodAccruedFields, code) ? payrollPeriodAccruedFields[code as keyof typeof payrollPeriodAccruedFields] : undefined
+}
+export function payrollLinePayment(line: PayrollLine): string {
+  if (line.kind !== 'accrued') return money(cents(line.amount))
+  const key = line.mapping ?? line.concept
+  if (key === 'legal_strike' || payrollPeriodAccruedField(key) === 'non_paid_leave') return '0.00'
+  const extra = payrollPeriodAccruedField(key) === 'service_bonus' ? line.paymentNS : key === 'severance' ? line.interestPayment : undefined
+  return money(cents(line.amount) + cents(extra || '0'))
+}
+export function payrollPeriodAccruedRow(line: PayrollLine): Record<string, string | number> | undefined {
+  const key = line.mapping ?? line.concept, field = payrollPeriodAccruedField(key)
+  if (!field) return undefined
+  if (field === 'severance') return { payment: key === 'severance_interest' ? '0.00' : money(cents(line.amount)), percentage: Number(line.percentage || '0'), interest_payment: key === 'severance_interest' ? money(cents(line.amount)) : money(cents(line.interestPayment || '0')) }
+  const row: Record<string, string | number> = { quantity: Number(line.quantity) }
+  if (!['paid_vacation', 'service_bonus'].includes(field)) Object.assign(row, { start_date: line.startDate ?? '', end_date: line.endDate ?? '' })
+  if (field !== 'non_paid_leave') row.payment = money(cents(line.amount))
+  if (field === 'service_bonus' && line.paymentNS !== undefined && line.paymentNS !== '') row.paymentNS = money(cents(line.paymentNS))
+  return row
+}
+export function payrollPeriodAccruedErrors(line: PayrollLine, period: string): string[] {
+  const key = line.mapping ?? line.concept, field = payrollPeriodAccruedField(key)
+  if (!field) return []
+  const errors: string[] = []
+  try { payrollLinePayment(line) } catch { errors.push('Revisa los valores de la prima o de los intereses de cesantías.') }
+  if (field === 'severance') return errors
+  const quantity = Number(line.quantity)
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) errors.push('Ingresa la cantidad de días de la novedad.')
+  if (!['paid_vacation', 'service_bonus'].includes(field)) {
+    if (!validDate(line.startDate ?? '') || !validDate(line.endDate ?? '') || line.startDate! > line.endDate!) errors.push('Revisa las fechas de la novedad.')
+    else {
+      if (line.startDate!.slice(0, 7) > period || line.endDate!.slice(0, 7) < period) errors.push('Las fechas de la novedad deben coincidir con el mes de nómina.')
+      if (quantity > (Date.parse(line.endDate!) - Date.parse(line.startDate!)) / 86400000 + 1) errors.push('Los días de la novedad no pueden superar su rango de fechas.')
+    }
+  }
+  if (field === 'non_paid_leave') {
+    try { if (cents(line.amount) !== 0n) errors.push('La licencia no remunerada no lleva valor de pago.') } catch { errors.push('Revisa la licencia no remunerada.') }
+  }
+  return errors
+}
+export function payrollAccruedDetailErrors(line: PayrollLine, period: string): string[] {
+  const key = line.mapping ?? line.concept
+  const errors: string[] = []
+  if (key === 'legal_strike') {
+    if (!validDate(line.startDate ?? '') || !validDate(line.endDate ?? '') || line.startDate! > line.endDate! ||
+      line.startDate!.slice(0, 7) !== period || line.endDate!.slice(0, 7) !== period)
+      errors.push('Revisa las fechas de la huelga legal dentro del mes de la nómina.')
+    else if (Number(line.quantity) !== (Date.parse(line.endDate!) - Date.parse(line.startDate!)) / 86400000 + 1)
+      errors.push('Los días de huelga legal deben coincidir con las fechas seleccionadas.')
+    try { if (cents(line.amount) !== 0n) errors.push('La huelga legal no lleva valor de pago.') }
+    catch { errors.push('Revisa el valor interno de la huelga legal.') }
+  }
+  if (key === 'other_concepts') {
+    if (!(line.description ?? line.formula ?? '').trim()) errors.push('Ingresa la descripción de otros conceptos devengados.')
+    try {
+      if (cents(line.nonSalaryAmount ?? '0') > cents(line.amount)) errors.push('El valor no salarial no puede superar el total del concepto.')
+    } catch { errors.push('Revisa los valores salarial y no salarial del concepto.') }
+  }
+  return errors
 }
 export function validDate(value: string): boolean {
   const date = new Date(value);
@@ -287,6 +393,7 @@ export function validatePayroll(
       errors.push('Hay conceptos pendientes de integración con NextPyme.');
     if (
       state.lines.some((l: PayrollLine) =>
+        ['third_party_payments', 'advances', 'refund'].includes(l.mapping ?? l.concept) ? false :
         (['eps', 'pension', 'solidarity', 'subsistence'].includes(l.mapping ?? l.concept) || Boolean(payrollStructuredDeductionKind(l.mapping ?? l.concept)) || Boolean(payrollArrayDeductionKind(l.mapping ?? l.concept)) || Boolean(payrollScalarDeductionField(l.mapping ?? l.concept)))
           ? l.kind !== 'deduction'
           : VERIFIED_CONCEPTS.includes(l.mapping ?? l.concept) &&
@@ -296,6 +403,9 @@ export function validatePayroll(
       errors.push('La naturaleza de un concepto es incorrecta.');
     for (const line of state.lines as PayrollLine[]) {
       errors.push(...dayOvertimeErrors(line, state.period));
+      errors.push(...payrollAccruedDetailErrors(line, state.period));
+      errors.push(...payrollAdditionalAccruedErrors(line));
+      errors.push(...payrollPeriodAccruedErrors(line, state.period));
       errors.push(...payrollStructuredDeductionErrors(line));
       errors.push(...payrollValueDeductionErrors(line));
       if ((line.mapping ?? line.concept) === 'disability') {
@@ -477,6 +587,40 @@ export function buildPayrollPayload(
     .filter(line => line.kind === 'accrued' && ['salary_bonus', 'non_salary_bonus'].includes(line.mapping ?? line.concept))
     .map(line => ({ [line.mapping ?? line.concept]: money(cents(line.amount)) }));
   if (bonuses.length) accruedPayload.bonuses = bonuses;
+  const aid = state.lines.filter(line => line.kind === 'accrued' && ['salary_assistance', 'non_salary_assistance'].includes(line.mapping ?? line.concept))
+    .map(line => ({ [line.mapping ?? line.concept]: Number(money(cents(line.amount))) }));
+  if (aid.length) accruedPayload.aid = aid;
+  const strikes = state.lines.filter(line => line.kind === 'accrued' && (line.mapping ?? line.concept) === 'legal_strike')
+    .map(line => ({ start_date: line.startDate!, end_date: line.endDate!, quantity: Number(line.quantity) }));
+  if (strikes.length) accruedPayload.legal_strike = strikes;
+  const otherConcepts = state.lines.filter(line => line.kind === 'accrued' && (line.mapping ?? line.concept) === 'other_concepts')
+    .map(line => ({ salary_concept: Number(money(cents(line.amount) - cents(line.nonSalaryAmount ?? '0'))),
+      non_salary_concept: Number(line.nonSalaryAmount ?? '0'), description_concept: (line.description ?? line.formula ?? '').trim() }));
+  if (otherConcepts.length) accruedPayload.other_concepts = otherConcepts;
+  for (const line of state.lines.filter(line => line.kind === 'accrued')) {
+    const key = line.mapping ?? line.concept;
+    const periodField = payrollPeriodAccruedField(key), periodRow = payrollPeriodAccruedRow(line);
+    if (periodField && periodRow) {
+      const rows = (accruedPayload[periodField] ??= []) as Array<Record<string, string | number>>;
+      rows.push(periodRow);
+    } else if (Object.prototype.hasOwnProperty.call(payrollScalarAccruedFields, key)) {
+      const target = payrollScalarAccruedFields[key as keyof typeof payrollScalarAccruedFields];
+      accruedPayload[target] = Number(money(cents(String(accruedPayload[target] ?? 0)) + cents(line.amount)));
+    } else if (Object.prototype.hasOwnProperty.call(payrollArrayAccruedFields, key)) {
+      const [target, field] = payrollArrayAccruedFields[key as keyof typeof payrollArrayAccruedFields];
+      const rows = (accruedPayload[target] ??= []) as Array<Record<string, string | number>>;
+      if (target === 'compensations') {
+        if (!rows.length) rows.push({ ordinary_compensation: 0, extraordinary_compensation: 0 });
+        rows[0][field] = Number(money(cents(String(rows[0][field] ?? 0)) + cents(line.amount)));
+      } else rows.push({ [field]: Number(money(cents(line.amount))) });
+    } else if (key === 'epctv_bonuses') {
+      const errors = payrollAdditionalAccruedErrors(line);
+      if (errors.length) throw new Error(errors.join(' '));
+      const values = payrollEpctvPayments(line);
+      const rows = (accruedPayload.epctv_bonuses ??= []) as Array<Record<string, string | number>>;
+      rows.push(Object.fromEntries(payrollEpctvFields.map(([field]) => [field, Number(values[field] || '0')])));
+    }
+  }
   for (const [key, rows] of overtimeMap.entries()) {
     accruedPayload[key] = rows;
   }

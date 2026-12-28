@@ -9,7 +9,7 @@ import { payrollSubmissionWorker } from './payroll-submission-worker';
 import { payrollDefaultLawDeductions, payrollRequiredDeductionErrors } from './payroll-required-deductions';
 import { consolidatePayrollMonth, monthlyRevisions, assertMonthlyRevisions } from './payroll-monthly';
 import { payrollLawOptionsForConcept } from './payroll-law-deduction-options';
-import { dayOvertimeMaster, isDayOvertime } from './payroll-overtime';
+import { dayOvertimeMaster, isPayrollOvertime, overtimeDefinition } from './payroll-overtime';
 import { ensurePayrollNumbering, PAYROLL_PREFIX, PAYROLL_NOTE_PREFIX, PAYROLL_RANGE_TO } from './payroll-numbering';
 import { resolvePayrollContractId } from '../integration/jarvis/helpers/payroll-contract-types.helper';
 import { employeePaymentType, employeeBankFields, employeeBankErrors } from './payroll-employee-payment';
@@ -160,6 +160,16 @@ export class PayrollService {
   lawDeductions(company: string) {
     return this.catalogs.getPayrollLawDeductions(company);
   }
+  private async resolveDefaultLawDeductions(company: string, state: import('./payroll-domain').PayrollInput) {
+    const missing = state.lines.some(line => {
+      const code = line.mapping ?? line.concept;
+      const id = line.typeLawDeductionsId ?? (code === 'eps' ? state.epsTypeLawDeductionsId : code === 'pension' ? state.pensionTypeLawDeductionsId : undefined);
+      return line.kind === 'deduction' && ['eps', 'pension', 'solidarity', 'subsistence'].includes(code) && (!Number.isSafeInteger(id) || id! <= 0);
+    });
+    const rows = missing ? await this.catalogs.getPayrollLawDeductions(company) : [];
+    try { return payrollDefaultLawDeductions(state, rows); }
+    catch (error) { throw new BadRequestException(error instanceof Error ? error.message : 'Revisa los tipos de deducción de NextPyme.'); }
+  }
   private async validateLawDeductionMaster(company: string, state: import('./payroll-domain').PayrollInput) {
     const keys = ['eps', 'pension', 'solidarity', 'subsistence'];
     const lines = state.lines.filter(line => keys.includes(line.mapping ?? line.concept));
@@ -180,20 +190,19 @@ export class PayrollService {
       throw new BadRequestException('Selecciona un tipo de incapacidad de la tabla maestra de NextPyme. Abre la novedad y vuelve a guardarla.');
   }
   private async validateDayOvertimeMaster(company: string, state: { lines: import('./payroll-domain').PayrollLine[] }) {
-    if (!state.lines.some(line => ['overtime_day', 'overtime_night'].includes(line.mapping ?? line.concept))) return;
+    const lines = state.lines.filter(isPayrollOvertime);
+    if (!lines.length) return;
     const rows = await this.catalogs.getPayrollOvertimeSurcharges(company);
-    for (const code of ['overtime_day', 'overtime_night'] as const) {
-      const lines = state.lines.filter((line) => (line.mapping ?? line.concept) === code);
-      if (!lines.length) continue;
+    for (const line of lines) {
+      const code = line.mapping ?? line.concept;
       const master = dayOvertimeMaster(rows, code);
-      if (!master || lines.some(line => line.overtimeSurchargeId !== master.id))
+      if (!master || line.overtimeSurchargeId !== master.id)
         throw new BadRequestException(
-          code === 'overtime_day'
-            ? 'Revisa el recargo de las horas extra diurnas. Abre la novedad y vuelve a guardarla.'
-            : 'Revisa el recargo de las horas extra nocturnas. Abre la novedad y vuelve a guardarla.',
+          `Revisa el recargo de ${overtimeDefinition(code)!.label}. Abre la novedad y vuelve a guardarla.`,
         );
     }
   }
+
   async bootstrap(company: string) {
     await ensurePayrollNumbering(this.db, company);
     const [employees, positions, parameters, settings] = await Promise.all([
@@ -961,7 +970,7 @@ export class PayrollService {
   }
   async validate(company: string, id: string) {
     const d = await this.get(company, id);
-    d.state = payrollDefaultLawDeductions(d.state);
+    d.state = await this.resolveDefaultLawDeductions(company, d.state);
     const { employees } = await this.bootstrap(company);
     const currentEmployee = employees.find((employee: { id: string }) => employee.id === d.employee_id);
     const paymentWorker = await this.resolveSubmissionWorker(company, d.employee_snapshot as PayrollWorker, currentEmployee ?? {});
@@ -1144,7 +1153,7 @@ export class PayrollService {
         await this.plans.assertCanCreateDocuments({ companyId: company,
           provider: IntegrationProvider.JARVIS,
           documentType: ElectronicDocumentType.PURCHASE_INVOICE, quantity: d.original_id ? 0 : 1 });
-        d.state = payrollDefaultLawDeductions(d.state);
+        d.state = await this.resolveDefaultLawDeductions(company, d.state);
         context.employee = d.employee_id;
         context.month = d.state.period;
         if (!['DRAFT', 'REJECTED'].includes(d.status))

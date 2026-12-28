@@ -11,6 +11,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   ParseEnumPipe,
   Patch,
   Post,
@@ -57,6 +58,12 @@ import { RutParserService } from './rut-parser.service';
 @Controller('admin')
 @UseGuards(AdminGuard)
 export class AdminController {
+  @Delete('companies/:companyId')
+  @ApiOperation({ summary: 'Eliminar una empresa y todos sus datos guardados en Jarvis' })
+  deleteCompany(@Param('companyId', ParseUUIDPipe) companyId: string, @Body() request: { confirmationNit?: string }) {
+    return this.adminService.deleteCompany(companyId, request?.confirmationNit);
+  }
+
   @Get('companies/:companyId/details')
   companyDetails(@Param('companyId') companyId: string) { return this.adminService.companyDetails(companyId); }
 

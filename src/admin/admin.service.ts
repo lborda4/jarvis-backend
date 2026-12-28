@@ -1,3 +1,4 @@
+import { deleteCompanyAndData } from './delete-company';
 import { planCommissionValues } from '../plan/plan-commission';
 import { createHash, randomUUID } from 'node:crypto';
 import { MekanoService } from '../mekano/mekano.service';
@@ -96,6 +97,12 @@ const ALLOWED_INTEGRATIONS = new Set<IntegrationProvider>([
 
 @Injectable()
 export class AdminService {
+  async deleteCompany(companyId: string, confirmationNit: unknown) {
+    const result = await deleteCompanyAndData(this.dataSource, companyId, confirmationNit);
+
+    return result;
+  }
+
   private readonly catalogCache = new ReadCache();
   private readonly certificateTrackingCache = new ReadCache(256);
   constructor(

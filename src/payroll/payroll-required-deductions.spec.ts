@@ -23,12 +23,19 @@ describe('EPS y pensión obligatorias para el envío', () => {
   })
 })
 
-it('normalizes health and pension before sending and both optional funds without changing values', () => {
+it('preserva los IDs configurados y ambos fondos sin cambiar valores', () => {
   const state = { lines: [...lines, { ...lines[0], id: 'fund', concept: 'solidarity', typeLawDeductionsId: 11 }, { ...lines[0], id: 'sub', concept: 'internal_sub', mapping: 'subsistence', typeLawDeductionsId: 12 }], epsTypeLawDeductionsId: 31, pensionTypeLawDeductionsId: 51 } as PayrollInput;
   const result = payrollDefaultLawDeductions(state);
-  expect(result.lines.map(line => line.typeLawDeductionsId)).toEqual([4, 6, 9, 9]);
+  expect(result.lines.map(line => line.typeLawDeductionsId)).toEqual([31, 51, 11, 12]);
   expect(result.lines.map(line => line.amount)).toEqual(state.lines.map(line => line.amount));
   expect(state.lines[0].typeLawDeductionsId).toBe(31);
-  expect(result).toMatchObject({ epsTypeLawDeductionsId: 4, pensionTypeLawDeductionsId: 6 });
+  expect(result).toMatchObject({ epsTypeLawDeductionsId: 31, pensionTypeLawDeductionsId: 51 });
   expect(payrollDefaultLawDeductions({ ...state, lines: [] }).lines).toEqual([]);
+});
+
+it('resuelve faltantes con el catálogo y mantiene subsistencia independiente', () => {
+  const catalog = [{ id: 101, code: '4', name: 'Salud' }, { id: 202, code: '6', name: 'Pensión' }, { id: 303, code: '9', name: 'Solidaridad' }, { id: 404, code: '10', name: 'Subsistencia' }];
+  const input = { lines: [...lines, { ...lines[0], id: 'f', concept: 'solidarity' }, { ...lines[0], id: 's', concept: 'subsistence' }].map(line => ({ ...line, typeLawDeductionsId: undefined })) } as PayrollInput;
+  expect(payrollDefaultLawDeductions(input, catalog).lines.map(line => line.typeLawDeductionsId)).toEqual([101, 202, 303, 404]);
+  expect(() => payrollDefaultLawDeductions(input, [])).toThrow('catálogo');
 });

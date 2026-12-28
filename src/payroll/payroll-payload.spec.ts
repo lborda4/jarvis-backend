@@ -1,6 +1,7 @@
 import {
   buildPayrollPayload,
   PayrollInput,
+  PayrollLine,
   PayrollWorker,
   validatePayroll,
 } from './payroll-domain';
@@ -440,5 +441,180 @@ describe('deducciones por valor', () => {
   it('acepta alias externos en conceptos internos de deducción', () => {
     const chosen = [{ ...lines[0], concept: 'internal_third', mapping: 'third_party_payments' }, { ...lines[1], concept: 'internal_advance', mapping: 'advances' }, { ...lines[10], concept: 'internal_refund', mapping: 'refund' }];
     expect(buildPayrollPayload({ ...state, lines: [state.lines[0], ...chosen] }, worker, 1, 'NI').deductions).toEqual({ third_party_payments: [{ third_party_payment: 10.25 }], advances: [{ advance: 10.25 }], refund: 10.25, deductions_total: '30.75' });
+  });
+});
+
+describe('varias jornadas y recargos en una sola nómina', () => {
+  const types = [
+    ['overtime_day', 'HEDs', 19], ['overtime_night', 'HENs', 23],
+    ['night_surcharge', 'HRNs', 31], ['overtime_holiday_day', 'HEDDFs', 37],
+    ['holiday_day', 'HRDDFs', 41], ['overtime_holiday_night', 'HENDFs', 43],
+    ['holiday_night', 'HRNDFs', 47],
+  ] as const;
+  it('conserva tres jornadas de cada tipo y suma sus pagos una sola vez', () => {
+    const lines = types.flatMap(([concept, , overtimeSurchargeId]) => [8, 12, 18].map(day => ({
+      id: concept + day, concept, kind: 'accrued' as const, quantity: '2', amount: '100.25', overtimeSurchargeId,
+      startTime: `2021-07-${String(day).padStart(2, '0')}T17:00:00`,
+      endTime: `2021-07-${String(day).padStart(2, '0')}T19:00:00`,
+    })));
+    const baseline = buildPayrollPayload(state, worker, 1, 'NI');
+    const payload = buildPayrollPayload({ ...state, lines: [...state.lines, ...lines] }, worker, 1, 'NI');
+    for (const [concept, key, id] of types) {
+      expect(payload.accrued[key]).toEqual(lines.filter(line => line.concept === concept).map(line => ({
+        start_time: line.startTime, end_time: line.endTime, quantity: 2, percentage: id, payment: '100.25',
+      })));
+    }
+    expect(Number(payload.accrued.accrued_total) - Number(baseline.accrued.accrued_total)).toBe(2105.25);
+  });
+  it('bloquea recargos antiguos sin desglose hasta completar sus jornadas', () => {
+    expect(() => buildPayrollPayload({ ...state, lines: [...state.lines, {
+      id: 'legacy', concept: 'holiday_day', kind: 'accrued', quantity: '2', amount: '100',
+    }] }, worker, 1, 'NI')).toThrow();
+  });
+});
+
+describe('devengados con los campos del proveedor', () => {
+  const extra = [
+    { id: 'bonus', concept: 'salary_bonus', kind: 'accrued' as const, quantity: '1', amount: '100000' },
+    { id: 'bonus-ns', concept: 'non_salary_bonus', kind: 'accrued' as const, quantity: '1', amount: '50000' },
+    { id: 'aid', concept: 'salary_assistance', kind: 'accrued' as const, quantity: '1', amount: '50000' },
+    { id: 'aid-ns', concept: 'non_salary_assistance', kind: 'accrued' as const, quantity: '1', amount: '30000' },
+    { id: 'strike', concept: 'legal_strike', kind: 'accrued' as const, quantity: '2', amount: '0', startDate: '2021-07-01', endDate: '2021-07-02' },
+    { id: 'other', concept: 'other_concepts', kind: 'accrued' as const, quantity: '1', amount: '80000', nonSalaryAmount: '30000', description: 'Bono extralegal' },
+  ];
+  it('envía valores sin días, huelga sin pago y otros conceptos con su descripción y desglose', () => {
+    const baseline = buildPayrollPayload(state, worker, 1, 'NI');
+    const payload = buildPayrollPayload({ ...state, lines: [...state.lines, ...extra] }, worker, 1, 'NI');
+    expect(payload.accrued.bonuses).toEqual([{ salary_bonus: '100000.00' }, { non_salary_bonus: '50000.00' }]);
+    expect(payload.accrued.aid).toEqual([{ salary_assistance: 50000 }, { non_salary_assistance: 30000 }]);
+    expect(payload.accrued.legal_strike).toEqual([{ start_date: '2021-07-01', end_date: '2021-07-02', quantity: 2 }]);
+    expect(payload.accrued.other_concepts).toEqual([{ salary_concept: 50000, non_salary_concept: 30000, description_concept: 'Bono extralegal' }]);
+    expect(Number(payload.accrued.accrued_total) - Number(baseline.accrued.accrued_total)).toBe(310000);
+  });
+  it.each([
+    { ...extra[4], quantity: '3' }, { ...extra[4], amount: '100' }, { ...extra[4], startDate: '' },
+    { ...extra[5], nonSalaryAmount: '90000' }, { ...extra[5], nonSalaryAmount: '-1' }, { ...extra[5], description: '  ' },
+  ])('rechaza datos inconsistentes: %j', line => {
+    expect(() => buildPayrollPayload({ ...state, lines: [...state.lines, line] }, worker, 1, 'NI')).toThrow();
+  });
+  it('conserva la descripción histórica y permite un concepto completamente no salarial', () => {
+    const payload = buildPayrollPayload({ ...state, lines: [...state.lines, { ...extra[5], amount: '30000', description: undefined, formula: 'Histórico' }] }, worker, 1, 'NI');
+    expect(payload.accrued.other_concepts).toEqual([{ salary_concept: 0, non_salary_concept: 30000, description_concept: 'Histórico' }]);
+  });
+});
+
+describe('compensaciones, EPCTV y devengados de valor', () => {
+  const amounts = [
+    ['ordinary_compensation', '100000'], ['extraordinary_compensation', '50000'], ['commissions', '200000'],
+    ['third_party_payments', '100000'], ['advances', '200000'], ['endowment', '50000'], ['sustenance_support', '30000'],
+    ['telecommuting', '50000'], ['retirement_bonus', '500000'], ['compensation', '1000000'], ['refund', '20000'],
+  ];
+  const lines = amounts.map(([concept, amount]) => ({ id: concept, concept, amount, quantity: '1', kind: 'accrued' as const }));
+  const epctv = { id: 'epctv', concept: 'epctv_bonuses', amount: '110000', quantity: '1', kind: 'accrued' as const,
+    epctvPayments: { paymentS: '50000', paymentNS: '30000', salary_food_payment: '20000', non_salary_food_payment: '10000' } };
+  it('envía listas y escalares según su estructura y suma EPCTV una sola vez', () => {
+    const baseline = buildPayrollPayload(state, worker, 1, 'NI');
+    const payload = buildPayrollPayload({ ...state, lines: [...state.lines, ...lines, epctv] }, worker, 1, 'NI');
+    expect(payload.accrued).toMatchObject({
+      compensations: [{ ordinary_compensation: 100000, extraordinary_compensation: 50000 }],
+      epctv_bonuses: [{ paymentS: 50000, paymentNS: 30000, salary_food_payment: 20000, non_salary_food_payment: 10000 }],
+      commissions: [{ commission: 200000 }], third_party_payments: [{ third_party_payment: 100000 }], advances: [{ advance: 200000 }],
+      endowment: 50000, sustenance_support: 30000, telecommuting: 50000, withdrawal_bonus: 500000, compensation: 1000000, refund: 20000,
+    });
+    expect(Number(payload.accrued.accrued_total) - Number(baseline.accrued.accrued_total)).toBe(2410000);
+  });
+  it('separa el mismo código en devengados y deducciones', () => {
+    const pairs = ['third_party_payments', 'advances', 'refund'].flatMap(concept => [
+      { id: concept + '-in', concept, kind: 'accrued' as const, quantity: '1', amount: '100' },
+      { id: concept + '-out', concept, kind: 'deduction' as const, quantity: '1', amount: '20' },
+    ]);
+    const payload = buildPayrollPayload({ ...state, lines: [...state.lines, ...pairs] }, worker, 1, 'NI');
+    expect(payload.accrued.third_party_payments).toEqual([{ third_party_payment: 100 }]);
+    expect(payload.deductions.third_party_payments).toEqual([{ third_party_payment: 20 }]);
+    expect(payload.accrued.advances).toEqual([{ advance: 100 }]);
+    expect(payload.deductions.advances).toEqual([{ advance: 20 }]);
+    expect(payload.accrued.refund).toBe(100);
+    expect(Number(payload.deductions.refund)).toBe(20);
+  });
+  it('suma alias y conceptos personalizados escalares con precisión de centavos', () => {
+    const scalarLines = [
+      { id: 'a', concept: 'retirement_bonus', kind: 'accrued' as const, quantity: '1', amount: '0.10' },
+      { id: 'b', concept: 'internal_retire', mapping: 'withdrawal_bonus', kind: 'accrued' as const, quantity: '1', amount: '0.20' },
+    ];
+    expect(buildPayrollPayload({ ...state, lines: [...state.lines, ...scalarLines] }, worker, 1, 'NI').accrued.withdrawal_bonus).toBe(0.3);
+  });
+  it.each([
+    { ...epctv, epctvPayments: undefined }, { ...epctv, amount: '50000' },
+    { ...epctv, epctvPayments: { ...epctv.epctvPayments, paymentS: '-1' } },
+  ])('bloquea EPCTV sin un desglose válido incluso al delegar validación al proveedor', line => {
+    for (const validate of [true, false]) expect(() => buildPayrollPayload({ ...state, lines: [...state.lines, line] }, worker, 1, 'NI', undefined, { validate })).toThrow();
+  });
+});
+
+it('envía ambos campos de compensaciones aunque solo se ingrese un tipo', () => {
+  const payload = buildPayrollPayload({ ...state, lines: [...state.lines, {
+    id: 'ordinary', concept: 'ordinary_compensation', kind: 'accrued', amount: '100000', quantity: '1',
+  }] }, worker, 1, 'NI');
+  expect(payload.accrued.compensations).toEqual([{ ordinary_compensation: 100000, extraordinary_compensation: 0 }]);
+});
+
+describe('contrato completo de devengados por período', () => {
+  const line = (concept: string, amount: string, quantity: string, extra = {}) => ({ id: concept, concept, kind: 'accrued' as const, amount, quantity, ...extra });
+  const input = { ...state, period: '2024-01', startDate: '2024-01-01', endDate: '2024-01-31', issueDate: '2024-01-31', paymentDates: ['2024-01-31'], lines: [
+    line('salary', '1500000', '30'), line('transportation_allowance', '140606', '30'),
+    line('salary_viatics', '50000', '1'), line('non_salary_viatics', '30000', '1'),
+    line('vacation', '750000', '15', { startDate: '2024-01-01', endDate: '2024-01-15' }),
+    line('vacation_paid', '250000', '5'), line('service_bonus', '1500000', '30', { paymentNS: '100000' }),
+    line('severance', '1500000', '1', { percentage: '12', interestPayment: '15000' }),
+    line('disability', '250000', '5', { startDate: '2024-01-05', endDate: '2024-01-10', type: 1 }),
+    line('parental_leave', '4500000', '90', { startDate: '2024-01-01', endDate: '2024-04-01' }),
+    line('paid_leave', '100000', '2', { startDate: '2024-01-01', endDate: '2024-01-02' }),
+    line('unpaid_leave', '0', '3', { startDate: '2024-01-01', endDate: '2024-01-03' }),
+  ] };
+  it('envía todos los campos, sin inventar días o pago donde no corresponden', () => {
+    const accrued = buildPayrollPayload(input, worker, 1, 'NI').accrued;
+    expect(accrued).toMatchObject({ salary: '1500000.00', worked_days: 30, transportation_allowance: '140606.00', salary_viatics: 50000, non_salary_viatics: 30000,
+      common_vacation: [{ start_date: '2024-01-01', end_date: '2024-01-15', quantity: 15, payment: '750000.00' }],
+      paid_vacation: [{ quantity: 5, payment: '250000.00' }], service_bonus: [{ quantity: 30, payment: '1500000.00', paymentNS: '100000.00' }],
+      severance: [{ payment: '1500000.00', percentage: 12, interest_payment: '15000.00' }],
+      work_disabilities: [{ start_date: '2024-01-05', end_date: '2024-01-10', quantity: 5, type: 1, payment: '250000.00' }],
+      maternity_leave: [{ start_date: '2024-01-01', end_date: '2024-04-01', quantity: 90, payment: '4500000.00' }],
+      paid_leave: [{ start_date: '2024-01-01', end_date: '2024-01-02', quantity: 2, payment: '100000.00' }],
+      non_paid_leave: [{ start_date: '2024-01-01', end_date: '2024-01-03', quantity: 3 }],
+    });
+    expect(Number(accrued.accrued_total)).toBe(1500000 + 140606 + 50000 + 30000 + 750000 + 250000 + 1500000 + 100000 + 1500000 + 15000 + 250000 + 4500000 + 100000);
+  });
+  it('mantiene un único total también en los ajustes de reemplazo', () => {
+    const { payrollReplacementTotals, buildPayrollReplacementPayload } = require('./payroll-replacement');
+    const regular = buildPayrollPayload(input, worker, 1, 'NI');
+    const adjusted = buildPayrollReplacementPayload(input, worker, 1, 'NI', { predecessor_number: 'NI1', predecessor_cune: 'a'.repeat(96), predecessor_issue_date: '2024-01-01' });
+    expect(adjusted.accrued.service_bonus).toEqual(regular.accrued.service_bonus);
+    expect(adjusted.accrued.common_vacation).toEqual(regular.accrued.common_vacation);
+    expect(adjusted.accrued.severance).toEqual(regular.accrued.severance);
+    expect(payrollReplacementTotals(input.lines).accrued).toBe(regular.accrued.accrued_total);
+    expect(adjusted.accrued.accrued_total).toBe(regular.accrued.accrued_total);
+  });
+});
+
+const line = (concept: string, amount: number, extra: Partial<PayrollLine> = {}): PayrollLine => ({ id: concept, concept, kind: 'deduction', quantity: '1', amount: String(amount), ...extra })
+const lines: PayrollLine[] = [
+  line('eps', 60000, { typeLawDeductionsId: 1 }), line('pension', 60000, { typeLawDeductionsId: 2 }), line('solidarity', 15000, { typeLawDeductionsId: 3 }),
+  line('labor_union', 15000, { percentage: '1' }), line('sanctions', 70000, { publicSanction: '50000', privateSanction: '20000' }),
+  line('loan', 100000, { description: 'Libranza Banco XYZ' }), line('third_party_payment_deduction', 50000), line('advance', 200000),
+  line('other_deduction', 30000, { description: 'Otro concepto' }), line('voluntary', 50000), line('withholding', 80000), line('afc', 50000),
+  line('cooperative', 30000), line('garnishment', 100000), line('supplementary_plan', 40000), line('education', 60000), line('refund_deduction', 10000), line('debt', 50000),
+]
+
+
+it('maps the complete deduction example and computes the total without inventing subsistence', () => {
+  const input = { ...state, lines: [{ id: 'salary', concept: 'salary', kind: 'accrued' as const, quantity: '30', amount: '2000000' }, ...lines] };
+  const payload = buildPayrollPayload(input, worker, 1, 'NI', undefined, { validation: 'provider' });
+  expect(payload.deductions).toEqual({
+    eps_type_law_deductions_id: 1, eps_deduction: '60000.00', pension_type_law_deductions_id: 2, pension_deduction: '60000.00',
+    fondossp_type_law_deductions_id: 3, fondosp_deduction_SP: '15000.00', labor_union: [{ percentage: 1, deduction: 15000 }],
+    sanctions: [{ public_sanction: 50000, private_sanction: 20000 }], orders: [{ description: 'Libranza Banco XYZ', deduction: 100000 }],
+    third_party_payments: [{ third_party_payment: 50000 }], advances: [{ advance: 200000 }], other_deductions: [{ other_deduction: 30000, description_deduction: 'Otro concepto' }],
+    voluntary_pension: 50000, withholding_at_source: 80000, afc: 50000, cooperative: 30000, tax_liens: 100000,
+    supplementary_plan: 40000, education: 60000, refund: 10000, debt: 50000, deductions_total: '1070000.00',
   });
 });

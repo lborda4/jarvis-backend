@@ -154,7 +154,7 @@ describe('nómina: persistencia y transmisión', () => {
       type_document_id: 9, consecutive: 1, prefix: 'NI', payroll_period_id: 4,
       novelty: { novelty: false, uuidnov: '' },
       accrued: { salary: '1000.00', worked_days: 30, accrued_total: '1000.00' },
-      deductions: { deductions_total: '0.00', eps_type_law_deductions_id: 4, eps_deduction: '0.00', pension_type_law_deductions_id: 6, pension_deduction: '0.00' },
+      deductions: { deductions_total: '0.00', eps_type_law_deductions_id: 31, eps_deduction: '0.00', pension_type_law_deductions_id: 51, pension_deduction: '0.00' },
       worker: expect.objectContaining({ municipality_id: 439, type_contract_id: 1 }),
       payment_dates: [{ payment_date: '2026-10-31' }],
     }), 'private-token');
@@ -477,12 +477,12 @@ describe('validación de deducciones contra catálogo', () => {
   it('transmite solidaridad con el ID de NextPyme', async () => {
     const { service, api } = build({ state: { ...state, lines: [...state.lines, line] } });
     await service.send(company, actor, 'document-a');
-    expect(api.payrollRequest).toHaveBeenCalledWith('payroll', expect.objectContaining({ deductions: expect.objectContaining({ fondossp_type_law_deductions_id: 9, fondosp_deduction_SP: '10.25' }) }), 'private-token');
+    expect(api.payrollRequest).toHaveBeenCalledWith('payroll', expect.objectContaining({ deductions: expect.objectContaining({ fondossp_type_law_deductions_id: 91, fondosp_deduction_SP: '10.25' }) }), 'private-token');
   });
-  it('normaliza el ID de solidaridad antes del envío', async () => {
+  it('conserva el ID explícito de solidaridad para validación del proveedor', async () => {
     const { service, api } = build({ state: { ...state, lines: [...state.lines, { ...line, typeLawDeductionsId: 999 }] } });
     await service.send(company, actor, 'document-a');
-    expect(api.payrollRequest).toHaveBeenCalledWith('payroll', expect.objectContaining({ deductions: expect.objectContaining({ fondossp_type_law_deductions_id: 9 }) }), 'private-token');
+    expect(api.payrollRequest).toHaveBeenCalledWith('payroll', expect.objectContaining({ deductions: expect.objectContaining({ fondossp_type_law_deductions_id: 999 }) }), 'private-token');
   });
 });
 
@@ -494,7 +494,7 @@ it('transmite las tres deducciones estructuradas sin perder valores', async () =
   ];
   const { service, api } = build({ state: { ...state, lines } });
   await service.send(company, actor, 'document-a');
-  expect(api.payrollRequest).toHaveBeenCalledWith('payroll', expect.objectContaining({ deductions: { eps_type_law_deductions_id: 4, eps_deduction: '0.00', pension_type_law_deductions_id: 6, pension_deduction: '0.00', deductions_total: '60.00', labor_union: [{ percentage: 2, deduction: 10 }], sanctions: [{ private_sanction: 20 }], orders: [{ description: 'Cuota de libranza', deduction: 30 }] } }), 'private-token');
+  expect(api.payrollRequest).toHaveBeenCalledWith('payroll', expect.objectContaining({ deductions: { eps_type_law_deductions_id: 31, eps_deduction: '0.00', pension_type_law_deductions_id: 51, pension_deduction: '0.00', deductions_total: '60.00', labor_union: [{ percentage: 2, deduction: 10 }], sanctions: [{ private_sanction: 20 }], orders: [{ description: 'Cuota de libranza', deduction: 30 }] } }), 'private-token');
 });
 
 it('transmite pagos a terceros, anticipos, otras deducciones y escalares con total calculado', async () => {
@@ -508,13 +508,13 @@ it('transmite pagos a terceros, anticipos, otras deducciones y escalares con tot
 describe('separación de tipos de deducción de ley', () => {
   it.each([['eps', 51], ['pension', 31], ['solidarity', 31], ['subsistence', 51]])('envía %s con el ID seleccionado para validación del proveedor: %s', async (concept, typeLawDeductionsId) => {
     const line = { id: 'wrong', concept, typeLawDeductionsId, kind: 'deduction', quantity: '1', amount: '10' };
-    const { service, api } = build({ state: { ...state, lines: [...state.lines, line] } });
+    const { service, api } = build({ state: { ...state, lines: [...state.lines.filter(row => row.concept !== concept), line] } });
     await service.send(company, actor, 'document-a');
     expect(api.payrollRequest).toHaveBeenCalledTimes(1);
   });
   it.each([['eps', 31], ['pension', 51], ['solidarity', 91], ['subsistence', 91]])('permite %s con el ID de su grupo: %s', async (concept, typeLawDeductionsId) => {
     const line = { id: 'correct', concept, typeLawDeductionsId, kind: 'deduction', quantity: '1', amount: '10' };
-    const { service, api } = build({ state: { ...state, lines: [...state.lines, line] } });
+    const { service, api } = build({ state: { ...state, lines: [...state.lines.filter(row => row.concept !== concept), line] } });
     await service.send(company, actor, 'document-a');
     expect(api.payrollRequest).toHaveBeenCalledTimes(1);
   });
@@ -664,7 +664,7 @@ describe('datos actuales del empleado al transmitir una nómina histórica', () 
     const body = api.payrollRequest.mock.calls[0][1] as any;
     expect(body.worker).toMatchObject({ address: 'Calle corregida', municipality_id: 149, type_contract_id: 77, salary: '777.00' });
     expect(body.payment).toEqual({ payment_method_id: 100 });
-    expect(body.deductions).toMatchObject({ eps_type_law_deductions_id: 4, eps_deduction: '0.00', pension_type_law_deductions_id: 6, pension_deduction: '0.00' });
+    expect(body.deductions).toMatchObject({ eps_type_law_deductions_id: 31, eps_deduction: '0.00', pension_type_law_deductions_id: 51, pension_deduction: '0.00' });
   });
   it('detiene el envío si faltan EPS y pensión, sin crear valores o códigos', async () => {
     const { service, api } = build({ state: { ...state, lines: [state.lines[0]] } });
@@ -682,15 +682,15 @@ describe('datos actuales del empleado al transmitir una nómina histórica', () 
   });
 });
 
-it('sends both optional funds with code 9, preserving their entered amounts', async () => {
+it('preserves both optional fund IDs and their entered amounts', async () => {
   const { service, api } = build({ state: { ...state, lines: [...state.lines,
     { id: 'fund', concept: 'solidarity', kind: 'deduction', quantity: '1', amount: '10', typeLawDeductionsId: 11 },
     { id: 'sub', concept: 'subsistence', kind: 'deduction', quantity: '1', amount: '20', typeLawDeductionsId: 12 },
   ] } });
   await service.send(company, actor, 'document-a');
   const body = api.payrollRequest.mock.calls[0][1] as any;
-  expect(body.deductions).toMatchObject({ fondossp_type_law_deductions_id: 9, fondosp_deduction_SP: '10.00',
-    fondossp_sub_type_law_deductions_id: 9, fondosp_deduction_sub: '20.00' });
+  expect(body.deductions).toMatchObject({ fondossp_type_law_deductions_id: 11, fondosp_deduction_SP: '10.00',
+    fondossp_sub_type_law_deductions_id: 12, fondosp_deduction_sub: '20.00' });
 });
 
 describe('configuración del emisor antes del envío', () => {
@@ -731,4 +731,63 @@ it('las notas nuevas usan NA y avanzan solo su contador; reintentos conservan el
     expect(query.mock.calls.some(([sql]) => sql.includes('SET next_number=next_number+1'))).toBe(false);
     expect(query.mock.calls.some(([sql]) => sql.includes('SET next_note_number=next_note_number+1'))).toBe(!assigned);
   }
+});
+
+describe('persistencia de jornadas de distintos recargos', () => {
+  const types = [
+    ['overtime_day', 'Hora Extra Diurna', 19], ['overtime_night', 'Hora Extra Nocturna', 23],
+    ['night_surcharge', 'Hora Recargo Nocturno', 31],
+    ['overtime_holiday_day', 'Hora Extra Diurna Dominical y Festivos', 37],
+    ['holiday_day', 'Hora Recargo Diurno Dominical y Festivos', 41],
+    ['overtime_holiday_night', 'Hora Extra Nocturna Dominical y Festivos', 43],
+    ['holiday_night', 'Hora Recargo Nocturno Dominical y Festivos', 47],
+  ] as const;
+  const lines = types.flatMap(([concept, , overtimeSurchargeId]) => [8, 12, 18].map(day => ({
+    id: concept + day, concept, kind: 'accrued', quantity: '2', amount: '100.25', overtimeSurchargeId,
+    startTime: `2026-10-${String(day).padStart(2, '0')}T17:00:00`,
+    endTime: `2026-10-${String(day).padStart(2, '0')}T19:00:00`,
+  })));
+  function setup() {
+    const snapshot = { concepts: [...state.lines.map(({ concept, kind }) => ({ code: concept, kind })),
+      ...types.map(([code]) => ({ code, kind: 'accrued' }))] };
+    const result = build({ parameter_snapshot: snapshot });
+    const originalQuery = result.query.getMockImplementation()!;
+    result.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM jarvis_payroll_parameters')) return [{ data: snapshot }];
+      if (sql.startsWith('INSERT INTO jarvis_payroll_documents')) return [{ id: 'document-a' }];
+      return originalQuery(sql);
+    });
+    (result.service as any).catalogs.getPayrollOvertimeSurcharges.mockResolvedValue(types.map(([, name, id]) => ({ name, id })));
+    return result;
+  }
+  it('guarda tres jornadas de cada tipo con sus IDs y horarios sin transmitir', async () => {
+    const { service, query, api } = setup();
+    await expect(service.saveDocument(company, actor, 'document-a', { ...state, lines: [...state.lines, ...lines] })).resolves.toEqual({ id: 'document-a' });
+    const insert = query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO jarvis_payroll_documents')) as any;
+    const saved = JSON.parse(insert[1][4]);
+    expect(saved.lines).toHaveLength(state.lines.length + 21);
+    for (const line of lines) expect(saved.lines).toContainEqual({ ...line, mapping: line.concept });
+    expect(api.payrollRequest).not.toHaveBeenCalled();
+  });
+  it.each(types)('rechaza %s cuando usa el ID de otro recargo', async (concept, _name, id) => {
+    const { service, query } = setup();
+    const invalid = { ...lines.find(line => line.concept === concept)!, overtimeSurchargeId: id === 19 ? 23 : 19 };
+    await expect(service.saveDocument(company, actor, 'document-a', { ...state, lines: [...state.lines, invalid] })).rejects.toThrow('Revisa el recargo');
+    expect(query.mock.calls.some(([sql]) => sql.startsWith('INSERT INTO jarvis_payroll_documents'))).toBe(false);
+  });
+});
+
+it('resolves missing health and pension IDs from the company catalog before sending', async () => {
+  const lines = state.lines.map(line => ({ ...line, typeLawDeductionsId: undefined }));
+  const { service, api } = build({ state: { ...state, lines } });
+  await service.send(company, actor, 'document-a');
+  expect(api.payrollRequest).toHaveBeenCalledWith('payroll', expect.objectContaining({ deductions: expect.objectContaining({ eps_type_law_deductions_id: 31, pension_type_law_deductions_id: 51 }) }), 'private-token');
+});
+
+it('blocks conflicting IDs for the same deduction before provider emission', async () => {
+  const { service, api } = build({ state: { ...state, lines: [...state.lines,
+    { id: 'conflict', concept: 'eps', kind: 'deduction', amount: '10', quantity: '1', typeLawDeductionsId: 32 },
+  ] } });
+  await expect(service.send(company, actor, 'document-a')).rejects.toThrow();
+  expect(api.payrollRequest).not.toHaveBeenCalled();
 });

@@ -8,12 +8,19 @@ export interface DayOvertimeLine {
   amount: string
 }
 
-export function overtimeDefinition(code: string) {
-  if (code === 'overtime_day') return { masterName: 'hora extra diurna', label: 'horas extra diurnas', bodyKey: 'HEDs' }
-  if (code === 'overtime_night') return { masterName: 'hora extra nocturna', label: 'horas extra nocturnas', bodyKey: 'HENs' }
-  return undefined
-}
+export const payrollOvertimeDefinitions = [
+  { code: 'overtime_day', masterName: 'hora extra diurna', label: 'horas extra diurnas', bodyKey: 'HEDs' },
+  { code: 'overtime_night', masterName: 'hora extra nocturna', label: 'horas extra nocturnas', bodyKey: 'HENs' },
+  { code: 'night_surcharge', masterName: 'hora recargo nocturno', label: 'recargo nocturno', bodyKey: 'HRNs' },
+  { code: 'overtime_holiday_day', masterName: 'hora extra diurna dominical y festivos', label: 'horas extra diurnas dominicales y festivas', bodyKey: 'HEDDFs' },
+  { code: 'holiday_day', masterName: 'hora recargo diurno dominical y festivos', label: 'recargo diurno dominical o festivo', bodyKey: 'HRDDFs' },
+  { code: 'overtime_holiday_night', masterName: 'hora extra nocturna dominical y festivos', label: 'horas extra nocturnas dominicales y festivas', bodyKey: 'HENDFs' },
+  { code: 'holiday_night', masterName: 'hora recargo nocturno dominical y festivos', label: 'recargo nocturno dominical o festivo', bodyKey: 'HRNDFs' },
+] as const
 
+export function overtimeDefinition(code: string) {
+  return payrollOvertimeDefinitions.find(item => item.code === (code === 'overtime_day_holiday' ? 'overtime_holiday_day' : code))
+}
 export const isPayrollOvertime = (line: Pick<DayOvertimeLine, 'concept' | 'mapping'>) =>
   Boolean(overtimeDefinition(line.mapping ?? line.concept))
 export const isDayOvertime = (line: Pick<DayOvertimeLine, 'concept' | 'mapping'>) =>
