@@ -100,6 +100,8 @@ export interface NextPymeConfigResolutionPayload {
 }
 
 export interface NextPymeSupportDocumentCreatePayload {
+  /** NextPyme catalog ID 24: non-resident supplier (DIAN CustomizationID 11). */
+  type_operation_id?: number;
   type_document_id: number;
   number: number;
   date?: string;

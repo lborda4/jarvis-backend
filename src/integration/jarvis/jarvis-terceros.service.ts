@@ -479,9 +479,9 @@ export class JarvisTercerosService {
 
   /** Complete missing NIT digits without overwriting an explicitly supplied or previously saved DV. */
   private async resolveCheckDigit(companyId: string, documentType: string, documentNumber: string, provided?: string, current?: string | null): Promise<string | null> {
+    if (documentType !== JarvisDocumentType.NIT) return null;
     const digit = String(provided ?? '').trim();
     if (digit && !/^[0-9]$/.test(digit)) throw new BadRequestException('El dígito de verificación debe ser un solo número.');
-    if (documentType !== JarvisDocumentType.NIT) return digit || null;
     const calculated = jarvisNitCheckDigit(documentNumber);
     if (calculated === null) throw new BadRequestException('El NIT debe contener entre 1 y 15 dígitos, sin incluir el dígito de verificación.');
     if (digit) return digit;

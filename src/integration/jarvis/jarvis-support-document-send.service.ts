@@ -1,3 +1,4 @@
+import { nextPymePartyCheckDigit } from './helpers/nextpyme-party-check-digit';
 import { terceroDocumentIdentificationId } from './helpers/tercero-document-identification-id';
 import {
   BadGatewayException,
@@ -501,9 +502,7 @@ export class JarvisSupportDocumentSendService {
               : {}),
             seller: {
               identification_number: Number(tercero.documentNumber),
-              ...(tercero.checkDigit
-                ? { dv: Number(tercero.checkDigit) || tercero.checkDigit }
-                : {}),
+              ...nextPymePartyCheckDigit(tercero.documentType ?? documentType, tercero.checkDigit),
               name: tercero.name.trim(),
               phone: tercero.phone || credentials.phone || '0000000000',
               address:

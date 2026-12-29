@@ -136,7 +136,7 @@ describe('JarvisInvoiceSendService token de la empresa', () => {
   it('acepta cero como DV válido', async () => {
     const { service, request, client } = setup('company-token', { name: 'Cliente', checkDigit: '0' });
     await service.createAndSendInvoice(request, 'company-1');
-    expect(client.createInvoice).toHaveBeenCalledWith(expect.objectContaining({ customer: expect.objectContaining({ dv: '0' }) }), 'company-token');
+    expect(client.createInvoice).toHaveBeenCalledWith(expect.objectContaining({ customer: expect.objectContaining({ dv: 0 }) }), 'company-token');
   });
 
   it('marca incierta la reserva si NextPyme no confirma la respuesta', async () => {
@@ -1343,4 +1343,47 @@ it('uses the saved provider ID on invoices without resolving the type text again
   await service.createAndSendInvoice({...request,customerDocumentType:'48'},'company-1');
   expect(client.createInvoice.mock.calls[0][0].customer.type_document_identification_id).toBe(808);
   expect(catalog.resolveDocumentIdentificationId).not.toHaveBeenCalled();
+});
+
+it.each(['50', '42'])('sends foreign support seller %s without a Colombian DV', async documentType => {
+  const {service,request,client,catalog}=setup('company-token',{
+    name:'Proveedor extranjero', documentNumber:'76351287', municipalityId:149,
+    typeRegimeId:1, documentType, typeDocumentIdentificationId:991, checkDigit:'8',
+  });
+  await service.createAndSendInvoice({...request, customerDocumentType:documentType, customerIdentification:'76351287'},'company-1',JarvisResolutionKind.SUPPORT_DOCUMENT);
+  const seller=client.createSupportDocument.mock.calls[0][0].seller;
+  expect(seller.identification_number).toBe(76351287);
+  expect(seller.type_document_identification_id).toBe(991);
+  expect(seller).not.toHaveProperty('dv');
+  expect(catalog.resolveDocumentIdentificationId).not.toHaveBeenCalled();
+});
+
+describe('explicit support supplier fiscal residence', () => {
+  it.each([JarvisResolutionKind.SUPPORT_DOCUMENT,JarvisResolutionKind.SUPPORT_CREDIT_NOTE])('sends NextPyme operation 24 only when requested for %s', async kind => {
+    const {service,request,client}=setup('company-token',{
+      name:'Proveedor extranjero',documentType:'50',documentNumber:'76351287',
+      typeDocumentIdentificationId:9,municipalityId:149,typeRegimeId:2,
+    });
+    await service.createAndSendInvoice({...request,customerDocumentType:'50',supportNonResident:true,
+      billingReference:{number:'DOC1',uuid:'a'.repeat(96),issueDate:'2026-09-15'},
+      discrepancyResponseCode:1,discrepancyResponseDescription:'Corrección',
+    },'company-1',kind);
+    const call=kind===JarvisResolutionKind.SUPPORT_DOCUMENT?client.createSupportDocument:client.createSupportCreditNote;
+    expect(call.mock.calls[0][0]).toMatchObject({type_operation_id:24,seller:{type_document_identification_id:9}});
+  });
+  it.each([false,undefined])('does not infer non-residence from a foreign ID when the option is %s', async supportNonResident => {
+    const {service,request,client}=setup('company-token',{name:'Proveedor',documentType:'50',typeDocumentIdentificationId:9,municipalityId:149,typeRegimeId:2});
+    await service.createAndSendInvoice({...request,customerDocumentType:'50',supportNonResident},'company-1',JarvisResolutionKind.SUPPORT_DOCUMENT);
+    expect(client.createSupportDocument.mock.calls[0][0]).not.toHaveProperty('type_operation_id');
+  });
+  it('does not apply the support operation to sales invoices',async()=>{
+    const {service,request,client}=setup();
+    await service.createAndSendInvoice({...request,supportNonResident:true},'company-1');
+    expect(client.createInvoice.mock.calls[0][0]).not.toHaveProperty('type_operation_id');
+  });
+  it('rejects a string boolean instead of silently selecting a fiscal condition',async()=>{
+    const {service,request,client}=setup();
+    await expect(service.createAndSendInvoice({...request,supportNonResident:'false' as never},'company-1',JarvisResolutionKind.SUPPORT_DOCUMENT)).rejects.toThrow('verdadera o falsa');
+    expect(client.createSupportDocument).not.toHaveBeenCalled();
+  });
 });

@@ -100,7 +100,7 @@ function buildService(overrides: {
   };
   const nextPymeMasterCatalogService = {
     resolveDocumentIdentification: jest.fn(async (value: string, _company: string, id?: number) => {
-      const rows = [{ id: 6, code: '31', value: 'NIT' }, { id: 3, code: '13', value: 'CC' }, { id: 5, code: '22', value: 'CE' }, { id: 7, code: '41', value: 'PA' }, { id: 808, code: '48', value: '48' }];
+      const rows = [{ id: 6, code: '31', value: 'NIT' }, { id: 3, code: '13', value: 'CC' }, { id: 5, code: '22', value: 'CE' }, { id: 7, code: '41', value: 'PA' }, { id: 808, code: '48', value: '48' }, { id: 991, code: '50', value: '50' }];
       const row=rows.find(row=>id!=null?row.id===id:row.value===value||row.code===value);
       if(!row) throw new Error('Tipo ausente del catálogo'); return row;
     }),
@@ -645,4 +645,16 @@ it('passes the numeric identification ID to the RUT lookup',async()=>{
   const {service,nextPymeRutService}=buildService({findCompanyById:jest.fn().mockResolvedValue({nextPymeToken: String(1234)})});
   await service.lookupNit('company-1','NIT','12345678',808);
   expect(nextPymeRutService.lookupDocument).toHaveBeenCalledWith('48','12345678',expect.any(String),808);
+});
+
+it('clears a foreign supplier DV on edit without requiring a successful autocomplete', async () => {
+  const {service,jarvisTercerosRepository,nextPymeRutService}=buildService({
+    findByIdAndCompany:jest.fn().mockResolvedValue({id:'foreign',documentType:'50',documentNumber:'76351287',checkDigit:'8'}),
+  });
+  const result=await service.update('foreign',{
+    document_type:'50',type_document_identification_id:991,document_number:'76351287',name:'Proveedor extranjero',check_digit:'8',
+  },'company-1');
+  expect(result.tercero.check_digit).toBeNull();
+  expect(jarvisTercerosRepository.save).toHaveBeenCalledWith(expect.objectContaining({checkDigit:null,typeDocumentIdentificationId:991}));
+  expect(nextPymeRutService.lookupDocument).not.toHaveBeenCalled();
 });

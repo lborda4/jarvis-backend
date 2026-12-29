@@ -1,3 +1,4 @@
+import { nextPymePartyCheckDigit } from './helpers/nextpyme-party-check-digit';
 import { terceroDocumentIdentificationId } from './helpers/tercero-document-identification-id';
 import { invoiceResponseForLog } from './nextpyme/nextpyme-invoice-response-log';
 import { creditUnlimitedNote } from './helpers/unlimited-note-credit';
@@ -99,6 +100,8 @@ export class JarvisInvoiceSendService {
   private async performCreateAndSendInvoice(request: CreateJarvisInvoiceRequestDto, companyId: string, kind: JarvisResolutionKind): Promise<CreateJarvisInvoiceResponseDto> {
     if (request.draftId !== undefined && (typeof request.draftId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.draftId)))
       throw new BadRequestException('El identificador del borrador no es válido.');
+    if (request.supportNonResident !== undefined && typeof request.supportNonResident !== 'boolean')
+      throw new BadRequestException('La condición de no residente debe ser verdadera o falsa.');
     const isDebitNote = kind === JarvisResolutionKind.DEBIT_NOTE;
     const isSupportCreditNote = kind === JarvisResolutionKind.SUPPORT_CREDIT_NOTE;
     const isNote =
@@ -541,6 +544,9 @@ export class JarvisInvoiceSendService {
           const paymentDueDate = request.payment?.due_date?.trim() || issueDate;
 
           const payload = {
+            // NextPyme ID 24 is distinct from DIAN CustomizationID 11.
+            // https://developers.nextpyme.plus/docs/casuistics/05
+            ...((isSupport || isSupportCreditNote) && request.supportNonResident === true ? { type_operation_id: 24 } : {}),
             type_document_id:
               isSupportCreditNote ? 13 : isDebitNote ? 5 : isNote ? 4 : isSupport ? this.nextPymeMasterCatalogService.getSupportDocumentTypeId() : this.nextPymeMasterCatalogService.getElectronicInvoiceTypeId(),
             number: numbering.number,
@@ -574,9 +580,7 @@ export class JarvisInvoiceSendService {
             customer: {
               ...(isNote ? { merchant_registration: '0000000-00' } : {}),
               identification_number: Number(tercero.documentNumber),
-              ...(tercero.checkDigit
-                ? { dv: Number(tercero.checkDigit) || tercero.checkDigit }
-                : {}),
+              ...nextPymePartyCheckDigit(tercero.documentType ?? documentType, tercero.checkDigit),
               name: isSupport
                 ? (request.customerName?.trim() || tercero.name).trim()
                 : toNextPymePartyName(
