@@ -1,3 +1,4 @@
+import { JarvisDocumentExchangeRateDto } from './jarvis-document-exchange-rate.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   CreateJarvisSupportDocumentPaymentDto,
@@ -55,6 +56,8 @@ export class JarvisPurchaseOrderDto {
 }
 
 export class CreateJarvisInvoiceRequestDto {
+  @ApiPropertyOptional({ type: JarvisDocumentExchangeRateDto, description: 'Tasa aplicada y fecha para documento soporte en moneda extranjera.' })
+  exchangeRate?: JarvisDocumentExchangeRateDto;
   @ApiPropertyOptional({ default: false, description: 'Solo documento soporte y nota de ajuste: proveedor no residente fiscal en Colombia. No depende del tipo de identificación.' })
   supportNonResident?: boolean;
   @ApiPropertyOptional({ description: 'Correo de envío para esta factura; no modifica el tercero.' })

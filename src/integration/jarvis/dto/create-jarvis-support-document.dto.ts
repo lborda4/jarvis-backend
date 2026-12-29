@@ -1,3 +1,4 @@
+import { JarvisDocumentExchangeRateDto } from './jarvis-document-exchange-rate.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ElectronicDocumentResponseDto } from '../../../electronic-document/dto/electronic-document-response.dto';
 
@@ -24,6 +25,8 @@ export class CreateJarvisSupportDocumentPaymentDto {
 }
 
 export class CreateJarvisSupportDocumentRequestDto {
+  @ApiPropertyOptional({ type: JarvisDocumentExchangeRateDto, description: 'Tasa aplicada y fecha para documento soporte en moneda extranjera.' })
+  exchangeRate?: JarvisDocumentExchangeRateDto;
   @ApiProperty()
   documentId: string;
 
@@ -113,6 +116,8 @@ export class CreateManualJarvisSupportDocumentItemDto {
 }
 
 export class CreateManualJarvisSupportDocumentRequestDto {
+  @ApiPropertyOptional({ type: JarvisDocumentExchangeRateDto, description: 'Tasa aplicada y fecha para documento soporte en moneda extranjera.' })
+  exchangeRate?: JarvisDocumentExchangeRateDto;
   @ApiProperty({ example: '2026-06-11' })
   issueDate: string;
 

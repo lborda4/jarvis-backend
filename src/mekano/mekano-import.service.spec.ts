@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import { MekanoImportService } from './mekano-import.service';
 import { PurchaseNextpymeLimiter } from '../purchases/purchase-nextpyme-limiter';
 import { NextPymeXmlDownloadError } from '../integration/jarvis/nextpyme/nextpyme-xml-download.error';
@@ -8,7 +8,7 @@ import * as XLSX from 'xlsx';
 jest.mock('../electronic-document/mappers/nextpyme-json-to-purchase-download.mapper', () => ({ mapNextPymeJsonToPurchaseDownload: jest.fn() }));
 const cufe = 'a'.repeat(96), company = 'company-a';
 const detail = () => ({ cufe, buyer: { documentNumber: '900123456' }, issuer: { documentNumber: '999999999', name: 'Proveedor' }, invoiceNumber: 'FV1', issueDate: '2026-12-01', total: 100 });
-function fixture(rows: any[] = [{ cufe, rowIndex: 2 }]) {
+function fixture(rows: any[] = [{ cufe, rowIndex: 2 }], background = false) {
   const job = { id: 'job-a', company_id: company, rows };
   const query = jest.fn(async (sql: string, args?: any[]) => {
     if (sql.includes('RETURNING j.*')) return [job];
@@ -20,7 +20,7 @@ function fixture(rows: any[] = [{ cufe, rowIndex: 2 }]) {
   const api = { getPurchaseInvoiceDataByCufe: jest.fn().mockResolvedValue({}) };
   const mekano = { status: jest.fn().mockResolvedValue({ enabled: true, canRead: true }) };
   const service = new MekanoImportService(db as any, api as any, mekano as any);
-  service.onModuleDestroy(); // no background work in unit tests
+  if (!background) service.onModuleDestroy(); // background work only in scheduler tests
   return { service, db, query, api, mekano, job };
 }
 beforeEach(() => {
@@ -29,7 +29,7 @@ beforeEach(() => {
   jest.spyOn(PurchaseNextpymeLimiter.prototype, 'coolDown').mockResolvedValue();
   jest.mocked(mapNextPymeJsonToPurchaseDownload).mockReturnValue(detail() as any);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
 
 it('imports only into Mekano with the company provider token and no other product quota', async () => {
   const f = fixture(); await f.service.tick();
@@ -77,4 +77,55 @@ it('stops automatic retries after four attempts and exposes a retryable error ro
   const f=fixture([{cufe,rowIndex:2,attempts:3}]);f.api.getPurchaseInvoiceDataByCufe.mockRejectedValue(new NextPymeXmlDownloadError('Unavailable',503));
   await f.service.tick();expect(f.job.rows[0]).toMatchObject({status:'ERROR',attempts:4});
   expect(f.query).toHaveBeenLastCalledWith(expect.stringContaining('WHERE id=$1 AND lease_id=$2'),expect.arrayContaining(['DONE']));
+});
+
+describe('bounded Mekano worker recovery', () => {
+  it('allows the initial attempt plus three retries; history polling cannot restart it', async () => {
+    jest.useFakeTimers();
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const f = fixture([], true);
+    const tick = jest.spyOn(f.service, 'tick').mockRejectedValue({ code: '42P01', message: 'secret-data' });
+    try {
+      f.service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(tick).toHaveBeenCalledTimes(1);
+      // Reading history during backoff must not consume retries early.
+      f.query.mockImplementation(async () => [{ status: 'PENDING' }]);
+      await f.service.jobs(company);
+      expect(tick).toHaveBeenCalledTimes(1);
+      for (let retry = 0; retry < 3; retry++) await jest.advanceTimersByTimeAsync(30000);
+      expect(tick).toHaveBeenCalledTimes(4);
+      await f.service.jobs(company);
+      await jest.advanceTimersByTimeAsync(600000);
+      expect(tick).toHaveBeenCalledTimes(4);
+      expect(jest.getTimerCount()).toBe(0);
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining('Reintentos agotados'));
+      expect(log.mock.calls.flat().join(' ')).toContain('42P01');
+      expect(log.mock.calls.flat().join(' ')).not.toContain('secret-data');
+      // An explicit user retry starts a fresh budget.
+      f.query.mockImplementation(async sql => sql.includes('SELECT nit,next_pyme_token') ? [{ nit: '900123456', next_pyme_token: 'company-secret' }] : sql.startsWith('SELECT rows') ? [{ rows: [] }] : []);
+      await f.service.retry(company, 'job-a');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(tick).toHaveBeenCalledTimes(5);
+      await jest.advanceTimersByTimeAsync(90000);
+      expect(tick).toHaveBeenCalledTimes(8);
+      await jest.advanceTimersByTimeAsync(600000);
+      expect(tick).toHaveBeenCalledTimes(8);
+    } finally { f.service.onModuleDestroy(); }
+  });
+
+  it('clears consecutive failures after recovery and leaves no polling timer when empty', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const f = fixture([], true);
+    const tick = jest.spyOn(f.service, 'tick').mockRejectedValueOnce(new Error('temporary')).mockResolvedValue(false);
+    try {
+      f.service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(30000);
+      expect(tick).toHaveBeenCalledTimes(2);
+      expect(jest.getTimerCount()).toBe(0);
+      await jest.advanceTimersByTimeAsync(600000);
+      expect(tick).toHaveBeenCalledTimes(2);
+    } finally { f.service.onModuleDestroy(); }
+  });
 });

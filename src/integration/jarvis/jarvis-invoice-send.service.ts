@@ -1,3 +1,4 @@
+import { supportDocumentExchangeRate } from './helpers/support-document-exchange-rate';
 import { nextPymePartyCheckDigit } from './helpers/nextpyme-party-check-digit';
 import { terceroDocumentIdentificationId } from './helpers/tercero-document-identification-id';
 import { invoiceResponseForLog } from './nextpyme/nextpyme-invoice-response-log';
@@ -333,6 +334,7 @@ export class JarvisInvoiceSendService {
       ));
     const currencyId =
       await this.nextPymeMasterCatalogService.resolveCurrencyId(currency, companyId);
+    const exchangeRatePayload = isSupport || isSupportCreditNote ? supportDocumentExchangeRate(currency, currencyId, request.exchangeRate) : {};
     const organizationTypeId =
       tercero.entityType === JarvisEntityType.NATURAL_PERSON ||
       (!tercero.entityType && documentType !== JarvisDocumentType.NIT)
@@ -544,9 +546,10 @@ export class JarvisInvoiceSendService {
           const paymentDueDate = request.payment?.due_date?.trim() || issueDate;
 
           const payload = {
+            ...exchangeRatePayload,
             // NextPyme ID 24 is distinct from DIAN CustomizationID 11.
             // https://developers.nextpyme.plus/docs/casuistics/05
-            ...((isSupport || isSupportCreditNote) && request.supportNonResident === true ? { type_operation_id: 24 } : {}),
+            ...((isSupport || isSupportCreditNote) && (tercero.isNonResident ?? request.supportNonResident) === true ? { type_operation_id: 24 } : {}),
             type_document_id:
               isSupportCreditNote ? 13 : isDebitNote ? 5 : isNote ? 4 : isSupport ? this.nextPymeMasterCatalogService.getSupportDocumentTypeId() : this.nextPymeMasterCatalogService.getElectronicInvoiceTypeId(),
             number: numbering.number,

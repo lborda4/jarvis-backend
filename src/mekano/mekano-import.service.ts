@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { NextPymeApiClient } from '../integration/jarvis/nextpyme/nextpyme-api.client';
@@ -14,6 +14,9 @@ const nit = (value: unknown) => String(value ?? '').split('-')[0].replace(/\D/g,
 /** Independent Mekano queue and documents. Only parser, provider transport and pacing are shared. */
 @Injectable()
 export class MekanoImportService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(MekanoImportService.name);
+  private workerFailures = 0;
+  private readonly maxWorkerRetries = 3;
   private stopped = false;
   private timer?: ReturnType<typeof setTimeout>;
   private worker?: Promise<void>;
@@ -23,22 +26,35 @@ export class MekanoImportService implements OnModuleInit, OnModuleDestroy {
     this.limiter = new PurchaseNextpymeLimiter(db);
   }
   onModuleInit() { this.wake(); }
-  onModuleDestroy() { this.stopped = true; if (this.timer) clearTimeout(this.timer); }
-  private wake() {
+  onModuleDestroy() { this.stopped = true; if (this.timer) { clearTimeout(this.timer); this.timer = undefined; } }
+  private wake(resetRetries = false) {
     if (this.stopped) return;
+    if (resetRetries) this.workerFailures = 0;
+    // Polling the history must not restart an exhausted worker or bypass backoff.
+    if (this.workerFailures > this.maxWorkerRetries || (this.timer && !resetRetries)) return;
     this.wakeAgain = true;
     if (this.worker) return;
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
     this.worker = Promise.resolve().then(async () => {
       do { this.wakeAgain = false; while (!this.stopped && await this.tick()) { /* durable queue */ } } while (this.wakeAgain && !this.stopped);
       const [pending] = await this.db.query(`SELECT min(CASE WHEN status='RUNNING' THEN updated_at+interval '2 minutes' ELSE next_run_at END) AS ready FROM mekano_import_jobs WHERE status IN ('PENDING','RUNNING')`);
       if (pending?.ready) this.schedule(Math.max(100, new Date(pending.ready).getTime() - Date.now()));
-    }).catch(() => this.schedule(30000)).finally(() => { this.worker = undefined; if (this.wakeAgain) this.wake(); });
+      this.workerFailures = 0;
+    }).catch((error: unknown) => {
+      this.wakeAgain = false;
+      this.workerFailures += 1;
+      const rawCode = (error as { code?: unknown; driverError?: { code?: unknown } } | null)?.driverError?.code
+        ?? (error as { code?: unknown } | null)?.code;
+      const code = typeof rawCode === 'string' && /^[A-Z0-9_]{1,40}$/.test(rawCode) ? rawCode : 'UNKNOWN';
+      const exhausted = this.workerFailures > this.maxWorkerRetries;
+      this.logger.error(`[mekano-import] worker attempt=${this.workerFailures}/4 code=${code}. ${exhausted ? 'Reintentos agotados; se detiene el proceso automático.' : 'Se reintentará en 30 segundos.'}`);
+      if (!exhausted) this.schedule(30000);
+    }).finally(() => { this.worker = undefined; if (this.wakeAgain) this.wake(); });
   }
   private schedule(delay: number) {
     if (this.stopped) return;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.wake(), Math.min(2147483647, Math.max(100, delay)));
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+    this.timer = setTimeout(() => { this.timer = undefined; this.wake(); }, Math.min(2147483647, Math.max(100, delay)));
     this.timer.unref();
   }
   private async account(company: string) {
@@ -60,7 +76,7 @@ export class MekanoImportService implements OnModuleInit, OnModuleDestroy {
       if (pending) throw new BadRequestException('Ya hay un archivo de Mekano en proceso. Espera a que termine.');
       await manager.query('INSERT INTO mekano_import_jobs(id,company_id,file_name,rows) VALUES($1,$2,$3,$4::jsonb)', [id, company, file.originalname.slice(0, 255), JSON.stringify(rows)]);
     });
-    this.wake();
+    this.wake(true);
     return { id };
   }
   async jobs(company: string) {
@@ -81,7 +97,7 @@ export class MekanoImportService implements OnModuleInit, OnModuleDestroy {
       const rows: ImportRow[] = job.rows.map((row: ImportRow) => row.status === 'ERROR' ? { cufe: row.cufe, rowIndex: row.rowIndex } : row);
       await manager.query("UPDATE mekano_import_jobs SET rows=$3::jsonb,status='PENDING',next_run_at=now(),updated_at=now() WHERE company_id=$1 AND id=$2", [company, id, JSON.stringify(rows)]);
     });
-    this.wake();
+    this.wake(true);
     return { id };
   }
   /** One row per lease, safe to resume after restarts and across server replicas. */

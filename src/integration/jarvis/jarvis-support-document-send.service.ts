@@ -1,3 +1,4 @@
+import { supportDocumentExchangeRate } from './helpers/support-document-exchange-rate';
 import { nextPymePartyCheckDigit } from './helpers/nextpyme-party-check-digit';
 import { terceroDocumentIdentificationId } from './helpers/tercero-document-identification-id';
 import {
@@ -276,6 +277,7 @@ export class JarvisSupportDocumentSendService {
       {
         documentId,
         date: issueDate,
+        exchangeRate: request.exchangeRate,
         ...(request.observations?.trim()
           ? { observations: request.observations.trim() }
           : {}),
@@ -423,6 +425,8 @@ export class JarvisSupportDocumentSendService {
         companyId,
       );
 
+    const exchangeRatePayload = supportDocumentExchangeRate(electronicDocument.payload.invoice.currency || 'COP', currencyId, request.exchangeRate);
+
     const resolutionLockKey = `jarvis-resolution:${companyId}:${JarvisResolutionKind.SUPPORT_DOCUMENT}`;
 
     try {
@@ -486,6 +490,8 @@ export class JarvisSupportDocumentSendService {
           );
 
           const payload = {
+            ...exchangeRatePayload,
+            ...(tercero.isNonResident === true ? { type_operation_id: 24 } : {}),
             type_document_id:
               this.nextPymeMasterCatalogService.getSupportDocumentTypeId(),
             number: numbering.number,

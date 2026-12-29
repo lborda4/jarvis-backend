@@ -4,6 +4,8 @@ import { JarvisEntityType } from '../enums/jarvis-entity-type.enum';
 import { JarvisTaxRegime } from '../enums/jarvis-tax-regime.enum';
 
 export class CreateJarvisTerceroRequestDto {
+  @ApiPropertyOptional({ type: Boolean, nullable: true, description: 'Residencia fiscal: true no residente, false residente, null sin definir.' })
+  is_non_resident?: boolean | null;
   @ApiPropertyOptional({ description: 'ID real de type_document_identifications en NextPyme', minimum: 1 })
   type_document_identification_id?: number;
   @ApiPropertyOptional({ default: 0, minimum: 0, maximum: 2147483647, description: 'Sucursal numérica del tercero.' })
@@ -70,6 +72,8 @@ export class CreateJarvisTerceroRequestDto {
 }
 
 export class JarvisTerceroDto {
+  @ApiPropertyOptional({ type: Boolean, nullable: true })
+  is_non_resident?: boolean | null;
   @ApiPropertyOptional({ nullable: true })
   type_document_identification_id?: number | null;
   @ApiProperty({ default: 0, minimum: 0 })

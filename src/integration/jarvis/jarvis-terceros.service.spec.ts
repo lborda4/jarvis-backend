@@ -658,3 +658,23 @@ it('clears a foreign supplier DV on edit without requiring a successful autocomp
   expect(jarvisTercerosRepository.save).toHaveBeenCalledWith(expect.objectContaining({checkDigit:null,typeDocumentIdentificationId:991}));
   expect(nextPymeRutService.lookupDocument).not.toHaveBeenCalled();
 });
+
+describe('residencia fiscal opcional del tercero', () => {
+  const request = { document_type: JarvisDocumentType.CC, document_number: '1016100663', name: 'Proveedor' };
+  it.each([true, false, null, undefined])('guarda y devuelve %s sin inferir por identificación', async is_non_resident => {
+    const { service } = buildService({});
+    const result = await service.create({ ...request, is_non_resident }, 'company-1');
+    expect(result.tercero.is_non_resident).toBe(is_non_resident ?? null);
+  });
+  it('conserva la residencia al omitirla y permite borrarla explícitamente', async () => {
+    const target = { id: 'third', documentType: 'CC', documentNumber: request.document_number, isNonResident: true };
+    const { service } = buildService({ findByIdAndCompany: jest.fn().mockResolvedValue(target) });
+    expect((await service.update('third', request, 'company-1')).tercero.is_non_resident).toBe(true);
+    expect((await service.update('third', { ...request, is_non_resident: null }, 'company-1')).tercero.is_non_resident).toBeNull();
+  });
+  it('rechaza texto en lugar de booleano antes de guardar', async () => {
+    const { service, jarvisTercerosRepository } = buildService({});
+    await expect(service.create({ ...request, is_non_resident: 'false' as never }, 'company-1')).rejects.toThrow('residencia fiscal');
+    expect(jarvisTercerosRepository.save).not.toHaveBeenCalled();
+  });
+});

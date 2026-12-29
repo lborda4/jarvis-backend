@@ -60,6 +60,9 @@ export class JarvisTercero {
   })
   entityType: JarvisEntityType | null;
 
+  @Column({ name: 'is_non_resident', type: 'boolean', nullable: true })
+  isNonResident: boolean | null;
+
   @Column({
     name: 'tax_regime',
     type: 'varchar',

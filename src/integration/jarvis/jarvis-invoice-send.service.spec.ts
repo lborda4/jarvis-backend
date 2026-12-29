@@ -1387,3 +1387,27 @@ describe('explicit support supplier fiscal residence', () => {
     expect(client.createSupportDocument).not.toHaveBeenCalled();
   });
 });
+
+it.each([JarvisResolutionKind.SUPPORT_DOCUMENT,JarvisResolutionKind.SUPPORT_CREDIT_NOTE])('sends foreign exchange data without converting amounts in %s',async kind=>{
+  const {service,request,client,catalog}=setup();
+  catalog.resolveCurrencyId.mockResolvedValue(991);
+  await service.createAndSendInvoice({...request,currency:'USD',exchangeRate:{currency:'USD',rate:3678.15,date:'2026-06-01'},
+    billingReference:{number:'DOC1',uuid:'a'.repeat(96),issueDate:'2026-09-15'},discrepancyResponseCode:1,discrepancyResponseDescription:'Corrección',
+  },'company-1',kind);
+  const call=kind===JarvisResolutionKind.SUPPORT_DOCUMENT?client.createSupportDocument:client.createSupportCreditNote;
+  expect(call.mock.calls[0][0]).toMatchObject({idcurrency:'991',calculationrate:'3678.15',calculationratedate:'2026-06-01',legal_monetary_totals:{payable_amount:'250000.00'}});
+});
+it('rejects foreign support without a rate before allocating numbering or contacting NextPyme',async()=>{
+  const {service,request,client,numbering}=setup();
+  await expect(service.createAndSendInvoice({...request,currency:'USD'},'company-1',JarvisResolutionKind.SUPPORT_DOCUMENT)).rejects.toThrow('tasa de cambio');
+  expect(client.createSupportDocument).not.toHaveBeenCalled();
+  expect(numbering.allocateResolutionNumber).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('usa la residencia guardada (%s) antes que la del borrador', async isNonResident => {
+  const { service, request, client } = setup('company-token', { name: 'Proveedor', documentType: 'CC', municipalityId: 149, typeRegimeId: 2, isNonResident });
+  await service.createAndSendInvoice({ ...request, supportNonResident: !isNonResident }, 'company-1', JarvisResolutionKind.SUPPORT_DOCUMENT);
+  const payload = client.createSupportDocument.mock.calls[0][0];
+  if (isNonResident) expect(payload).toHaveProperty('type_operation_id', 24);
+  else expect(payload).not.toHaveProperty('type_operation_id');
+});

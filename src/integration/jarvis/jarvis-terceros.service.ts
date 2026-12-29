@@ -209,6 +209,12 @@ export class JarvisTercerosService {
       throw new BadRequestException('El nombre del tercero es obligatorio.');
     }
 
+    const isNonResident = request.is_non_resident === undefined
+      ? target?.isNonResident ?? null
+      : request.is_non_resident;
+    if (isNonResident !== null && typeof isNonResident !== 'boolean') {
+      throw new BadRequestException('La residencia fiscal debe ser verdadera, falsa o sin definir.');
+    }
     const entityType = request.entity_type;
     if (entityType && !VALID_ENTITY_TYPES.has(entityType)) {
       throw new BadRequestException('El tipo de persona no es válido.');
@@ -257,6 +263,7 @@ export class JarvisTercerosService {
         checkDigit,
         name,
         entityType: entityType ?? null,
+        isNonResident,
         taxRegime: taxRegime ?? null,
         taxResponsibility,
         email: request.email?.trim() || null,
@@ -595,6 +602,7 @@ export class JarvisTercerosService {
       check_digit: tercero.checkDigit,
       name: tercero.name,
       entity_type: tercero.entityType,
+      is_non_resident: tercero.isNonResident ?? null,
       tax_regime: tercero.taxRegime,
       tax_responsibility: tercero.taxResponsibility,
       email: tercero.email,
