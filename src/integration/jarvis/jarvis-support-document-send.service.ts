@@ -508,7 +508,7 @@ export class JarvisSupportDocumentSendService {
               : {}),
             seller: {
               identification_number: Number(tercero.documentNumber),
-              ...nextPymePartyCheckDigit(tercero.documentType ?? documentType, tercero.checkDigit),
+              ...nextPymePartyCheckDigit(tercero.documentType ?? documentType, tercero.checkDigit, 0),
               name: tercero.name.trim(),
               phone: tercero.phone || credentials.phone || '0000000000',
               address:
