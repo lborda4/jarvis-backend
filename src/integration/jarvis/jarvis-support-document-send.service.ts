@@ -1,6 +1,5 @@
 import { supportDocumentExchangeRate } from './helpers/support-document-exchange-rate';
 import { nextPymePartyCheckDigit } from './helpers/nextpyme-party-check-digit';
-import { terceroDocumentIdentificationId } from './helpers/tercero-document-identification-id';
 import {
   BadGatewayException,
   BadRequestException,
@@ -380,6 +379,9 @@ export class JarvisSupportDocumentSendService {
       );
     }
 
+    if (!/^[0-9]$/.test(String(tercero.checkDigit ?? '').trim())) {
+      throw new BadRequestException('Completa o corrige el DV del proveedor antes de enviar el documento soporte como NIT.');
+    }
     const company = await this.companiesRepository.findById(companyId);
     const credentials = normalizeJarvisCredentials(integration.credentials);
     const issueDate =
@@ -474,7 +476,7 @@ export class JarvisSupportDocumentSendService {
               regimeId,
               terceroVatRegime,
               typeDocumentIdentificationId:
-                await terceroDocumentIdentificationId(tercero, companyId, this.nextPymeMasterCatalogService, this.jarvisTercerosRepository),
+                await this.nextPymeMasterCatalogService.resolveDocumentIdentificationId('NIT', companyId),
             })}`,
           );
 
@@ -508,7 +510,7 @@ export class JarvisSupportDocumentSendService {
               : {}),
             seller: {
               identification_number: Number(tercero.documentNumber),
-              ...nextPymePartyCheckDigit(tercero.documentType ?? documentType, tercero.checkDigit),
+              ...nextPymePartyCheckDigit('NIT', tercero.checkDigit),
               name: tercero.name.trim(),
               phone: tercero.phone || credentials.phone || '0000000000',
               address:
@@ -516,7 +518,7 @@ export class JarvisSupportDocumentSendService {
               email:
                 tercero.email || credentials.email || 'sin-email@example.com',
               type_document_identification_id:
-                await terceroDocumentIdentificationId(tercero, companyId, this.nextPymeMasterCatalogService, this.jarvisTercerosRepository),
+                await this.nextPymeMasterCatalogService.resolveDocumentIdentificationId('NIT', companyId),
               type_organization_id: organizationTypeId,
               municipality_id: municipalityId,
               type_liability_id: liabilityId,

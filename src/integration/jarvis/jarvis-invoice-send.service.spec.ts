@@ -16,7 +16,7 @@ it('resuelve los códigos del proveedor del soporte antes de emitir, sin tomar l
   const service = new JarvisSupportDocumentSendService({} as never,
     { requireById: jest.fn().mockResolvedValue({ electronicDocumentType: ElectronicDocumentType.SUPPORT_DOCUMENT, payload: { supplier: { documentNumber: '900123456', documentType: 'NIT' }, invoice: { issueDate: '2026-09-16', currency: 'COP' } } }) } as never,
     { findByCompanyAndProvider: jest.fn().mockResolvedValue({ credentials: { tax_responsibility: 'R-99-PN', vat_regime: 'vat_responsible' } }) } as never,
-    { cacheDocumentIdentificationId: jest.fn().mockResolvedValue(undefined), findByCompanyAndDocument: jest.fn().mockResolvedValue({ taxRegime: '49', typeRegimeId: 1, taxResponsibility: 'O-13', municipalityId: 149 }) } as never,
+    { cacheDocumentIdentificationId: jest.fn().mockResolvedValue(undefined), findByCompanyAndDocument: jest.fn().mockResolvedValue({ checkDigit: '8', taxRegime: '49', typeRegimeId: 1, taxResponsibility: 'O-13', municipalityId: 149 }) } as never,
     { findById: jest.fn().mockResolvedValue({ name: 'Emisor' }) } as never,
     { withJarvisQuotaLock: jest.fn(), assertCanCreateDocuments: jest.fn() } as never, {} as never, catalog as never, {} as never);
   await expect(service.sendSupportDocument({ documentId: 'doc' } as never, 'company-1')).rejects.toBe(stop);
@@ -1345,7 +1345,7 @@ it('uses the saved provider ID on invoices without resolving the type text again
   expect(catalog.resolveDocumentIdentificationId).not.toHaveBeenCalled();
 });
 
-it.each(['50', '42'])('sends foreign support seller %s without a Colombian DV', async documentType => {
+it.each(['CC', 'CE', '50', '42'])('sends support seller %s as NIT with its saved DV', async documentType => {
   const {service,request,client,catalog}=setup('company-token',{
     name:'Proveedor extranjero', documentNumber:'76351287', municipalityId:149,
     typeRegimeId:1, documentType, typeDocumentIdentificationId:991, checkDigit:'8',
@@ -1353,9 +1353,9 @@ it.each(['50', '42'])('sends foreign support seller %s without a Colombian DV', 
   await service.createAndSendInvoice({...request, customerDocumentType:documentType, customerIdentification:'76351287'},'company-1',JarvisResolutionKind.SUPPORT_DOCUMENT);
   const seller=client.createSupportDocument.mock.calls[0][0].seller;
   expect(seller.identification_number).toBe(76351287);
-  expect(seller.type_document_identification_id).toBe(991);
-  expect(seller).not.toHaveProperty('dv');
-  expect(catalog.resolveDocumentIdentificationId).not.toHaveBeenCalled();
+  expect(seller.type_document_identification_id).toBe(6);
+  expect(seller.dv).toBe(8);
+  expect(catalog.resolveDocumentIdentificationId).toHaveBeenCalledWith('NIT', 'company-1');
 });
 
 describe('explicit support supplier fiscal residence', () => {
@@ -1369,7 +1369,7 @@ describe('explicit support supplier fiscal residence', () => {
       discrepancyResponseCode:1,discrepancyResponseDescription:'Corrección',
     },'company-1',kind);
     const call=kind===JarvisResolutionKind.SUPPORT_DOCUMENT?client.createSupportDocument:client.createSupportCreditNote;
-    expect(call.mock.calls[0][0]).toMatchObject({type_operation_id:24,seller:{type_document_identification_id:9}});
+    expect(call.mock.calls[0][0]).toMatchObject({type_operation_id:24,seller:{type_document_identification_id:6}});
   });
   it.each([false,undefined])('does not infer non-residence from a foreign ID when the option is %s', async supportNonResident => {
     const {service,request,client}=setup('company-token',{name:'Proveedor',documentType:'50',typeDocumentIdentificationId:9,municipalityId:149,typeRegimeId:2});
@@ -1419,12 +1419,19 @@ it.each([JarvisResolutionKind.SUPPORT_DOCUMENT, JarvisResolutionKind.SUPPORT_CRE
   expect(client.createSupportCreditNote).not.toHaveBeenCalled();
   expect(draftNumbering.claim).not.toHaveBeenCalled();
 });
-it('omits an absent CC supplier DV without replacing the chosen identification', async () => {
-  const { service, request, client } = setup('company-token', { name: 'Proveedor', documentType: 'CC', typeDocumentIdentificationId: 3, checkDigit: null, municipalityId: 149, typeRegimeId: 2 });
+it('blocks a support supplier with missing DV even if saved as CC', async () => {
+  const { service, request, client, draftNumbering } = setup('company-token', { name: 'Proveedor', documentType: 'CC', typeDocumentIdentificationId: 3, checkDigit: null, municipalityId: 149, typeRegimeId: 2 });
+  await expect(service.createAndSendInvoice({ ...request, customerDocumentType: 'CC' }, 'company-1', JarvisResolutionKind.SUPPORT_DOCUMENT)).rejects.toThrow('dígito de verificación');
+  expect(client.createSupportDocument).not.toHaveBeenCalled();
+  expect(draftNumbering.claim).not.toHaveBeenCalled();
+});
+it('uses the NIT catalog ID for support without changing the saved supplier type', async () => {
+  const supplier = { name: 'Proveedor', documentType: 'CC', typeDocumentIdentificationId: 3, checkDigit: '0', municipalityId: 149, typeRegimeId: 2 };
+  const { service, request, client, catalog } = setup('company-token', supplier);
+  catalog.resolveDocumentIdentificationId.mockResolvedValue(606);
   await service.createAndSendInvoice({ ...request, customerDocumentType: 'CC' }, 'company-1', JarvisResolutionKind.SUPPORT_DOCUMENT);
-  const seller = client.createSupportDocument.mock.calls[0][0].seller;
-  expect(seller.type_document_identification_id).toBe(3);
-  expect(seller).not.toHaveProperty('dv');
+  expect(client.createSupportDocument.mock.calls[0][0].seller).toMatchObject({ type_document_identification_id: 606, dv: 0 });
+  expect(supplier).toMatchObject({ documentType: 'CC', typeDocumentIdentificationId: 3 });
 });
 it('still blocks sales invoices with missing NIT DV', async () => {
   const { service, request, client } = setup('company-token', { name: 'Cliente', documentType: 'NIT', checkDigit: null, municipalityId: 149, typeRegimeId: 2 });

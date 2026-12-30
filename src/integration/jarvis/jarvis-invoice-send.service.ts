@@ -227,7 +227,7 @@ export class JarvisInvoiceSendService {
       );
     }
 
-    if (documentType === 'NIT' && !/^[0-9]$/.test(String(tercero.checkDigit ?? '').trim())) {
+    if ((isSupport || isSupportCreditNote || documentType === 'NIT') && !/^[0-9]$/.test(String(tercero.checkDigit ?? '').trim())) {
       throw new BadRequestException('El tercero con NIT debe tener un dígito de verificación (DV). Completa o corrige el DV en sus datos antes de enviar la factura.');
     }
 
@@ -583,7 +583,7 @@ export class JarvisInvoiceSendService {
             customer: {
               ...(isNote ? { merchant_registration: '0000000-00' } : {}),
               identification_number: Number(tercero.documentNumber),
-              ...nextPymePartyCheckDigit(tercero.documentType ?? documentType, tercero.checkDigit),
+              ...nextPymePartyCheckDigit(isSupport || isSupportCreditNote ? 'NIT' : tercero.documentType ?? documentType, tercero.checkDigit),
               name: isSupport
                 ? (request.customerName?.trim() || tercero.name).trim()
                 : toNextPymePartyName(
@@ -596,7 +596,9 @@ export class JarvisInvoiceSendService {
               email:
                 tercero.email || credentials.email || 'sin-email@example.com',
               type_document_identification_id:
-                await terceroDocumentIdentificationId(tercero, companyId, this.nextPymeMasterCatalogService, this.jarvisTercerosRepository),
+                isSupport || isSupportCreditNote
+                  ? await this.nextPymeMasterCatalogService.resolveDocumentIdentificationId('NIT', companyId)
+                  : await terceroDocumentIdentificationId(tercero, companyId, this.nextPymeMasterCatalogService, this.jarvisTercerosRepository),
               type_organization_id: organizationTypeId,
               municipality_id: municipalityId,
               type_liability_id: liabilityId,
