@@ -678,3 +678,21 @@ describe('residencia fiscal opcional del tercero', () => {
     expect(jarvisTercerosRepository.save).not.toHaveBeenCalled();
   });
 });
+
+describe('DV opcional de cedula', () => {
+  const request = { document_type: JarvisDocumentType.CC, document_number: '1016100663', name: 'Persona' };
+  it.each(['8', '0'])('guarda el DV ingresado %s sin calcular ni consultar otro', async check_digit => {
+    const { service, nextPymeRutService } = buildService({});
+    expect((await service.create({ ...request, check_digit }, 'company-1')).tercero.check_digit).toBe(check_digit);
+    expect(nextPymeRutService.lookupDocument).not.toHaveBeenCalled();
+  });
+  it('conserva el DV guardado si una edicion del mismo documento lo omite', async () => {
+    const { service } = buildService({ findByIdAndCompany: jest.fn().mockResolvedValue({ id: 'third', documentType: 'CC', documentNumber: request.document_number, checkDigit: '8' }) });
+    expect((await service.update('third', request, 'company-1')).tercero.check_digit).toBe('8');
+  });
+  it('rechaza un DV mal formado antes de guardar', async () => {
+    const { service, jarvisTercerosRepository } = buildService({});
+    await expect(service.create({ ...request, check_digit: '88' }, 'company-1')).rejects.toThrow('un solo número');
+    expect(jarvisTercerosRepository.save).not.toHaveBeenCalled();
+  });
+});

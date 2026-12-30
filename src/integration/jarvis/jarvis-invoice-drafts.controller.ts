@@ -44,19 +44,52 @@ export class JarvisInvoiceDraftsController {
     return { draft };
   }
 
+  @Post(':id/support-confirm-not-sent')
+  async confirmSupportNotSent(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string,
+    @Body() request: { confirmedNotSent: boolean }) {
+    if (request?.confirmedNotSent !== true) {
+      throw new BadRequestException('Debes confirmar que verificaste que el documento no fue emitido ni aceptado por la DIAN.');
+    }
+    const companyId = getAuthenticatedCompanyId(user);
+    // One atomic statement reopens only UNCERTAIN support drafts and records who confirmed it.
+    // The same reservation is kept; accepted documents and concurrent sends cannot be reopened.
+    const [reopened] = await this.source.query(`WITH reopened AS (
+      UPDATE jarvis_document_number_reservations r SET status='RESERVED'
+      WHERE r.draft_id=$1 AND r.company_id=$2 AND r.document_kind='SUPPORT_DOCUMENT'
+        AND r.status='UNCERTAIN' AND r.history_id IS NULL
+        AND EXISTS (SELECT 1 FROM jarvis_invoice_drafts d WHERE d.id=r.draft_id
+          AND d.company_id=r.company_id AND d.document_kind=r.document_kind)
+        AND NOT EXISTS (SELECT 1 FROM jarvis_sales_invoices i WHERE i.company_id=r.company_id
+          AND i.document_kind=r.document_kind AND i.prefix=r.prefix
+          AND i.number IN (r.number::text,CONCAT(r.prefix,r.number),CONCAT(r.prefix,'-',r.number)))
+      RETURNING r.*
+    ), recorded AS (
+      UPDATE jarvis_invoice_drafts d SET state=jsonb_set(d.state,'{__supportRetryConfirmations}',
+        CASE WHEN jsonb_typeof(d.state->'__supportRetryConfirmations')='array'
+          THEN d.state->'__supportRetryConfirmations' ELSE '[]'::jsonb END ||
+        jsonb_build_array(jsonb_build_object('userId',$3::text,'confirmedAt',now(),
+          'previousStatus','UNCERTAIN','prefix',r.prefix,'number',r.number)),true), updated_at=now()
+      FROM reopened r WHERE d.id=r.draft_id AND d.company_id=r.company_id AND d.document_kind=r.document_kind
+      RETURNING d.id
+    ) SELECT r.draft_id FROM reopened r JOIN recorded d ON d.id=r.draft_id`, [id, companyId, user.userId]);
+    if (!reopened) throw new ConflictException('No se puede habilitar el reenvío: el documento cambió, ya fue emitido o tiene un envío en curso. Actualiza el listado.');
+    return { reopened: true };
+  }
+
   @Put(':id')
   async save(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() request: SaveInvoiceDraftDto) {
     const kind = this.kind(request?.documentKind);
     if (!request?.state || typeof request.state !== 'object' || Array.isArray(request.state)) {
       throw new BadRequestException('El borrador no es valido.');
     }
-    const { __attachment: _internalAttachment, attachment: _metadata, ...fields } = request.state;
+    const { __attachment: _internalAttachment, __supportRetryConfirmations: _retryAudit, attachment: _metadata, ...fields } = request.state;
     const state = JSON.stringify(fields);
     if (Buffer.byteLength(state, 'utf8') > 1024 * 1024) throw new BadRequestException('El borrador es demasiado grande.');
     const [draft] = await this.source.query(`INSERT INTO jarvis_invoice_drafts (id,company_id,document_kind,state)
       VALUES ($1,$2,$3,$4::jsonb)
       ON CONFLICT (id) DO UPDATE SET state=EXCLUDED.state ||
-        CASE WHEN jarvis_invoice_drafts.state ? '__attachment' THEN jsonb_build_object('__attachment',jarvis_invoice_drafts.state->'__attachment') ELSE '{}'::jsonb END,
+        CASE WHEN jarvis_invoice_drafts.state ? '__attachment' THEN jsonb_build_object('__attachment',jarvis_invoice_drafts.state->'__attachment') ELSE '{}'::jsonb END ||
+        CASE WHEN jarvis_invoice_drafts.state ? '__supportRetryConfirmations' THEN jsonb_build_object('__supportRetryConfirmations',jarvis_invoice_drafts.state->'__supportRetryConfirmations') ELSE '{}'::jsonb END,
         updated_at=now()
       WHERE jarvis_invoice_drafts.company_id=EXCLUDED.company_id
         AND jarvis_invoice_drafts.document_kind=EXCLUDED.document_kind

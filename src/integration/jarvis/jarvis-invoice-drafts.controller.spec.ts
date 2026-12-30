@@ -103,3 +103,30 @@ it('confirma solo el intento reservado en la empresa y protege su estado y elimi
   query.mockResolvedValue([]);
   await expect(controller.remove(user, 'missing')).resolves.toEqual({ deleted: true });
 });
+
+describe('explicit support-document retry confirmation', () => {
+  it.each([undefined, null, {}, { confirmedNotSent: false }, { confirmedNotSent: 'true' }])('requires an explicit boolean confirmation: %p', async body => {
+    const { controller, query } = setup();
+    await expect(controller.confirmSupportNotSent(user, 'draft-1', body as never)).rejects.toBeInstanceOf(BadRequestException);
+    expect(query).not.toHaveBeenCalled();
+  });
+  it('reopens the same support reservation and records the authenticated user atomically', async () => {
+    const { controller, query, numbering } = setup();
+    expect(await controller.confirmSupportNotSent({ ...user, userId: 'user-1' }, 'draft-1', { confirmedNotSent: true })).toEqual({ reopened: true });
+    const [sql, params] = query.mock.calls[0];
+    expect(params).toEqual(['draft-1', 'company-1', 'user-1']);
+    for (const guard of ["r.status='UNCERTAIN'", "r.document_kind='SUPPORT_DOCUMENT'", 'r.company_id=$2', 'r.history_id IS NULL', 'NOT EXISTS (SELECT 1 FROM jarvis_sales_invoices', '__supportRetryConfirmations', 'JOIN recorded']) expect(sql).toContain(guard);
+    expect(numbering.reserve).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+  it('refuses rows not reopened by the guarded update, including accepted, sending or foreign-company drafts', async () => {
+    const { controller, query } = setup(); query.mockResolvedValue([]);
+    await expect(controller.confirmSupportNotSent(user, 'draft-1', { confirmedNotSent: true })).rejects.toBeInstanceOf(ConflictException);
+  });
+  it('preserves the retry audit on later saves and discards a client-supplied audit', async () => {
+    const { controller, query } = setup();
+    await controller.save(user, 'draft-1', { documentKind: 'SUPPORT_DOCUMENT', state: { notes: 'Corregido', __supportRetryConfirmations: [{ userId: 'forged' }] } });
+    expect(JSON.parse(query.mock.calls[0][1][3])).toEqual({ notes: 'Corregido' });
+    expect(query.mock.calls[0][0]).toContain("jsonb_build_object('__supportRetryConfirmations',jarvis_invoice_drafts.state->'__supportRetryConfirmations')");
+  });
+});

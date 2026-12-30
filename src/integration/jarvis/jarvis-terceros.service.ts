@@ -486,7 +486,12 @@ export class JarvisTercerosService {
 
   /** Complete missing NIT digits without overwriting an explicitly supplied or previously saved DV. */
   private async resolveCheckDigit(companyId: string, documentType: string, documentNumber: string, provided?: string, current?: string | null): Promise<string | null> {
-    if (documentType !== JarvisDocumentType.NIT) return null;
+    if (documentType !== JarvisDocumentType.NIT) {
+      if (documentType !== JarvisDocumentType.CC) return null;
+      const optionalDigit = String(provided ?? current ?? '').trim();
+      if (optionalDigit && !/^[0-9]$/.test(optionalDigit)) throw new BadRequestException('El dígito de verificación debe ser un solo número.');
+      return optionalDigit || null;
+    }
     const digit = String(provided ?? '').trim();
     if (digit && !/^[0-9]$/.test(digit)) throw new BadRequestException('El dígito de verificación debe ser un solo número.');
     const calculated = jarvisNitCheckDigit(documentNumber);

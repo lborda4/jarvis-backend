@@ -1412,16 +1412,19 @@ it.each([true, false])('usa la residencia guardada (%s) antes que la del borrado
   else expect(payload).not.toHaveProperty('type_operation_id');
 });
 
-it.each([JarvisResolutionKind.SUPPORT_DOCUMENT, JarvisResolutionKind.SUPPORT_CREDIT_NOTE])('defaults only an absent supplier DV to zero in %s', async kind => {
-  const { service, request, client } = setup('company-token', { name: 'Proveedor', documentType: 'NIT', checkDigit: null, municipalityId: 149, typeRegimeId: 2 });
-  await service.createAndSendInvoice({ ...request, billingReference: { number: 'DOC1', uuid: 'a'.repeat(96), issueDate: '2026-09-15' }, discrepancyResponseCode: 1, discrepancyResponseDescription: 'Corrección' }, 'company-1', kind);
-  const call = kind === JarvisResolutionKind.SUPPORT_DOCUMENT ? client.createSupportDocument : client.createSupportCreditNote;
-  expect(call.mock.calls[0][0]).toMatchObject({ seller: { dv: 0 } });
+it.each([JarvisResolutionKind.SUPPORT_DOCUMENT, JarvisResolutionKind.SUPPORT_CREDIT_NOTE])('rejects a missing NIT supplier DV in %s without defaulting to zero', async kind => {
+  const { service, request, client, draftNumbering } = setup('company-token', { name: 'Proveedor', documentType: 'NIT', checkDigit: null, municipalityId: 149, typeRegimeId: 2 });
+  await expect(service.createAndSendInvoice({ ...request, billingReference: { number: 'DOC1', uuid: 'a'.repeat(96), issueDate: '2026-09-15' }, discrepancyResponseCode: 1, discrepancyResponseDescription: 'Corrección' }, 'company-1', kind)).rejects.toThrow('dígito de verificación');
+  expect(client.createSupportDocument).not.toHaveBeenCalled();
+  expect(client.createSupportCreditNote).not.toHaveBeenCalled();
+  expect(draftNumbering.claim).not.toHaveBeenCalled();
 });
-it('defaults a missing CC supplier DV to zero without replacing the chosen identification', async () => {
+it('omits an absent CC supplier DV without replacing the chosen identification', async () => {
   const { service, request, client } = setup('company-token', { name: 'Proveedor', documentType: 'CC', typeDocumentIdentificationId: 3, checkDigit: null, municipalityId: 149, typeRegimeId: 2 });
   await service.createAndSendInvoice({ ...request, customerDocumentType: 'CC' }, 'company-1', JarvisResolutionKind.SUPPORT_DOCUMENT);
-  expect(client.createSupportDocument.mock.calls[0][0]).toMatchObject({ seller: { type_document_identification_id: 3, dv: 0 } });
+  const seller = client.createSupportDocument.mock.calls[0][0].seller;
+  expect(seller.type_document_identification_id).toBe(3);
+  expect(seller).not.toHaveProperty('dv');
 });
 it('still blocks sales invoices with missing NIT DV', async () => {
   const { service, request, client } = setup('company-token', { name: 'Cliente', documentType: 'NIT', checkDigit: null, municipalityId: 149, typeRegimeId: 2 });
